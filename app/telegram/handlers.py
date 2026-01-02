@@ -1,0 +1,1377 @@
+"""
+Telegram bot handlers registration
+Registers all command and callback handlers
+"""
+
+import uuid
+
+from sqlmodel import Session, select
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    MessageHandler,
+    filters,
+)
+
+from app.database import engine
+from app.models.transaction import Transaction
+from app.models.user import User
+from app.services.transaction_service import TransactionService
+from app.telegram.commands import (
+    add_transaction_command,
+    addcard_command,
+    addfriend_command,
+    balances_command,
+    borrow_command,
+    budgetstatus_command,
+    cancel_command,
+    cards_command,
+    cardusage_command,
+    categories_command,
+    export_command,
+    friendpaid_command,
+    friends_command,
+    handle_markassettled_confirmation,
+    help_command,
+    lend_command,
+    markassettled_command,
+    recordsettlement_command,
+    recurring_command,
+    search_command,
+    setbudget_command,
+    settings_command,
+    settle_command,
+    settlewith_command,
+    splits_command,
+    start_command,
+    stats_command,
+    transactions_command,
+    trends_command,
+)
+from app.telegram.conversations import recurring_conversation, split_conversation
+from app.telegram.features.emis import (
+    deleteemi_conv_handler,
+    emi_conv_handler,
+    emipay_conv_handler,
+    emis_command,
+)
+
+# Import new feature handlers
+from app.telegram.features.loans import (
+    deleteloan_conv_handler,
+    loan_conv_handler,
+    loan_repay_conv_handler,
+    loans_command,
+)
+from app.telegram.features.transfers_wallets import (
+    transfer_command,
+    wallet_add_command,
+    wallet_load_command,
+    wallets_command,
+)
+from app.telegram.keyboards import get_settings_keyboard
+from app.telegram.smart_handlers import (
+    handle_amount_message,
+    handle_followup_message,
+    handle_quick_action,
+    handle_settlement_direction,
+    handle_split_method_selection,
+)
+
+
+async def button_callback(update, context):
+    """
+    Handle all inline button callbacks
+    """
+    query = update.callback_query
+    await query.answer()
+
+    # Parse callback data
+    data = query.data
+
+    if data.startswith("cat_"):
+        # Category selection
+        category_id = data.replace("cat_", "")
+
+        # Get pending transaction from context
+        pending_txn = context.user_data.get("pending_transaction")
+        if pending_txn:
+            user = update.effective_user
+
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+
+                if db_user:
+                    transaction_service = TransactionService(session)
+
+                    # Create transaction
+                    transaction = transaction_service.create_transaction(
+                        user_id=db_user.id,
+                        amount=pending_txn["amount"],
+                        merchant=pending_txn["merchant"],
+                        transaction_type="debit",
+                        transaction_date=pending_txn["transaction_date"],
+                        category_id=(
+                            uuid.UUID(category_id) if category_id != "none" else None
+                        ),
+                        source="manual",
+                    )
+
+                    # Clear pending transaction
+                    context.user_data.pop("pending_transaction", None)
+
+                    await query.edit_message_text(
+                        f"✅ Transaction added successfully!\n\n"
+                        f"Amount: ₹{transaction.amount}\n"
+                        f"Merchant: {transaction.merchant}"
+                    )
+                else:
+                    await query.edit_message_text("❌ User not found.")
+        else:
+            await query.edit_message_text("❌ No pending transaction found.")
+
+    elif data.startswith("confirm_"):
+        # Confirm transaction from email
+        transaction_id = data.replace("confirm_", "")
+
+        with Session(engine) as session:
+            transaction = session.get(Transaction, uuid.UUID(transaction_id))
+
+            if transaction:
+                # Mark as confirmed (you could add a confirmed field to the model)
+                await query.edit_message_text(
+                    f"✅ Transaction confirmed!\n\n"
+                    f"Amount: ₹{transaction.amount}\n"
+                    f"Merchant: {transaction.merchant}"
+                )
+            else:
+                await query.edit_message_text("❌ Transaction not found.")
+
+    elif data.startswith("edit_"):
+        # Edit transaction - Show edit menu
+        transaction_id = data.replace("edit_", "")
+
+        with Session(engine) as session:
+            transaction = session.get(Transaction, uuid.UUID(transaction_id))
+
+            if not transaction:
+                await query.edit_message_text("❌ Transaction not found.")
+                return
+
+            # Store transaction ID for editing
+            context.user_data["editing_transaction_id"] = str(transaction.id)
+
+            # Get category name
+            from app.models.transaction import TransactionCategory
+
+            category_name = "None"
+            if transaction.category_id:
+                category = session.get(TransactionCategory, transaction.category_id)
+                if category:
+                    category_name = category.category_name
+
+            # Create edit menu
+            keyboard = [
+                [
+                    InlineKeyboardButton(
+                        "💰 Edit Amount",
+                        callback_data=f"editfield_amount_{transaction.id}",
+                    )
+                ],
+                [
+                    InlineKeyboardButton(
+                        "🏪 Edit Merchant",
+                        callback_data=f"editfield_merchant_{transaction.id}",
+                    )
+                ],
+                [
+                    InlineKeyboardButton(
+                        "📁 Edit Category",
+                        callback_data=f"editfield_category_{transaction.id}",
+                    )
+                ],
+                [
+                    InlineKeyboardButton(
+                        "📅 Edit Date", callback_data=f"editfield_date_{transaction.id}"
+                    )
+                ],
+                [InlineKeyboardButton("❌ Cancel", callback_data="editcancel")],
+            ]
+            reply_markup = InlineKeyboardMarkup(keyboard)
+
+            await query.edit_message_text(
+                f"✏️ <b>Edit Transaction</b>\n\n"
+                f"Amount: ₹{transaction.amount}\n"
+                f"Merchant: {transaction.merchant}\n"
+                f"Category: {category_name}\n"
+                f"Date: {transaction.transaction_date.strftime('%d %b %Y')}\n\n"
+                f"What would you like to edit?",
+                reply_markup=reply_markup,
+                parse_mode="HTML",
+            )
+
+    elif data.startswith("reject_"):
+        # Reject transaction
+        transaction_id = data.replace("reject_", "")
+
+        with Session(engine) as session:
+            transaction_service = TransactionService(session)
+            success = transaction_service.delete_transaction(uuid.UUID(transaction_id))
+
+            if success:
+                await query.edit_message_text("❌ Transaction rejected and removed.")
+            else:
+                await query.edit_message_text("❌ Transaction not found.")
+
+    elif data.startswith("editfield_"):
+        # Edit specific field
+        parts = data.replace("editfield_", "").split("_")
+        field = parts[0]
+        transaction_id = parts[1]
+
+        context.user_data["editing_field"] = field
+        context.user_data["editing_transaction_id"] = transaction_id
+
+        if field == "amount":
+            await query.edit_message_text("💰 Enter new amount:")
+            context.user_data["awaiting_edit_amount"] = True
+        elif field == "merchant":
+            await query.edit_message_text("🏪 Enter new merchant name:")
+            context.user_data["awaiting_edit_merchant"] = True
+        elif field == "category":
+            # Show category keyboard
+            from app.telegram.keyboards import get_category_keyboard
+
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    keyboard = get_category_keyboard(db_user.id, session)
+                    await query.edit_message_text(
+                        "📁 Select new category:", reply_markup=keyboard
+                    )
+                    context.user_data["awaiting_edit_category"] = True
+        elif field == "date":
+            await query.edit_message_text(
+                "📅 Enter new date (format: YYYY-MM-DD or DD/MM/YYYY):"
+            )
+            context.user_data["awaiting_edit_date"] = True
+
+    elif data == "editcancel":
+        # Cancel editing
+        context.user_data.pop("editing_transaction_id", None)
+        context.user_data.pop("editing_field", None)
+        await query.edit_message_text("❌ Edit cancelled.")
+
+    elif data.startswith("deletetxn_"):
+        # Delete transaction confirmation
+        transaction_id = data.replace("deletetxn_", "")
+
+        keyboard = [
+            [
+                InlineKeyboardButton(
+                    "✅ Yes, Delete", callback_data=f"confirmdelete_{transaction_id}"
+                )
+            ],
+            [InlineKeyboardButton("❌ No, Cancel", callback_data="canceldelete")],
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+
+        await query.edit_message_text(
+            "⚠️ Are you sure you want to delete this transaction?\n\n"
+            "This action cannot be undone.",
+            reply_markup=reply_markup,
+        )
+
+    elif data.startswith("confirmdelete_"):
+        # Confirm delete transaction
+        transaction_id = data.replace("confirmdelete_", "")
+
+        with Session(engine) as session:
+            transaction_service = TransactionService(session)
+            success = transaction_service.delete_transaction(uuid.UUID(transaction_id))
+
+            if success:
+                await query.edit_message_text("✅ Transaction deleted successfully.")
+            else:
+                await query.edit_message_text("❌ Transaction not found.")
+
+    elif data == "canceldelete":
+        await query.edit_message_text("❌ Deletion cancelled.")
+
+    elif data.startswith("split_"):
+        # Split expense actions
+        action = data.replace("split_", "")
+        await query.edit_message_text(f"Split method: {action}")
+
+    elif data.startswith("settlewith_"):
+        # Settle all splits with a specific friend
+        from decimal import Decimal
+
+        from app.models.split import ExpenseSplit, SplitParticipant
+
+        friend_name = data.replace("settlewith_", "")
+        user = update.effective_user
+
+        with Session(engine) as session:
+            db_user = session.exec(
+                select(User).where(User.telegram_id == user.id)
+            ).first()
+
+            if not db_user:
+                await query.edit_message_text("❌ User not found.")
+                return
+
+            # Find friend
+            from app.models.friend import Friend
+
+            friend = session.exec(
+                select(Friend).where(
+                    Friend.user_id == db_user.id,
+                    Friend.friend_name == friend_name,
+                )
+            ).first()
+
+            if not friend:
+                await query.edit_message_text(f"❌ Friend '{friend_name}' not found.")
+                return
+
+            # Find all active splits with this friend
+            active_splits = session.exec(
+                select(ExpenseSplit).where(
+                    ExpenseSplit.user_id == db_user.id, ExpenseSplit.status == "active"
+                )
+            ).all()
+
+            total_settled = Decimal(0)
+            splits_settled = 0
+
+            for split in active_splits:
+                # Find friend's participation in this split
+                participant = session.exec(
+                    select(SplitParticipant).where(
+                        SplitParticipant.expense_split_id == split.id,
+                        SplitParticipant.participant_id == friend.id,
+                        SplitParticipant.status != "settled",
+                    )
+                ).first()
+
+                if participant:
+                    # Mark as settled
+                    owed = participant.share_amount - participant.paid_amount
+                    participant.paid_amount = participant.share_amount
+                    participant.status = "settled"
+                    session.add(participant)
+
+                    total_settled += owed
+                    splits_settled += 1
+
+                    # Check if all participants in this split are settled
+                    all_participants = session.exec(
+                        select(SplitParticipant).where(
+                            SplitParticipant.expense_split_id == split.id
+                        )
+                    ).all()
+
+                    if all(p.status == "settled" for p in all_participants):
+                        split.status = "settled"
+                        from datetime import datetime
+
+                        split.updated_at = datetime.utcnow()
+                        session.add(split)
+
+            session.commit()
+
+            if splits_settled > 0:
+                await query.edit_message_text(
+                    f"✅ <b>Settled with {friend.friend_name}!</b>\n\n"
+                    f"💰 Total amount: ₹{total_settled:.2f}\n"
+                    f"📊 Splits settled: {splits_settled}",
+                    parse_mode="HTML",
+                )
+            else:
+                await query.edit_message_text(
+                    f"ℹ️ No pending splits found with {friend.friend_name}."
+                )
+
+    elif data.startswith("settle_"):
+        # Settlement actions
+        await query.edit_message_text("Settlement - TODO: Implement settlement flow")
+
+    elif data.startswith("settings_"):
+        # Settings actions
+        setting = data.replace("settings_", "")
+        user = update.effective_user
+
+        with Session(engine) as session:
+            db_user = session.exec(
+                select(User).where(User.telegram_id == user.id)
+            ).first()
+
+            if not db_user:
+                await query.edit_message_text("❌ User not found.")
+                return
+
+            if setting == "timezone":
+                keyboard = [
+                    [
+                        InlineKeyboardButton(
+                            "🇮🇳 Asia/Kolkata", callback_data="tz_Asia/Kolkata"
+                        )
+                    ],
+                    [
+                        InlineKeyboardButton(
+                            "🇺🇸 America/New_York", callback_data="tz_America/New_York"
+                        )
+                    ],
+                    [
+                        InlineKeyboardButton(
+                            "🇬🇧 Europe/London", callback_data="tz_Europe/London"
+                        )
+                    ],
+                    [InlineKeyboardButton("🔙 Back", callback_data="settings_back")],
+                ]
+                await query.edit_message_text(
+                    "🌍 <b>Select Timezone:</b>\n\n" f"Current: {db_user.timezone}",
+                    parse_mode="HTML",
+                    reply_markup=InlineKeyboardMarkup(keyboard),
+                )
+
+            elif setting == "currency":
+                keyboard = [
+                    [
+                        InlineKeyboardButton(
+                            "₹ INR (Indian Rupee)", callback_data="curr_INR"
+                        )
+                    ],
+                    [
+                        InlineKeyboardButton(
+                            "$ USD (US Dollar)", callback_data="curr_USD"
+                        )
+                    ],
+                    [InlineKeyboardButton("€ EUR (Euro)", callback_data="curr_EUR")],
+                    [
+                        InlineKeyboardButton(
+                            "£ GBP (British Pound)", callback_data="curr_GBP"
+                        )
+                    ],
+                    [InlineKeyboardButton("🔙 Back", callback_data="settings_back")],
+                ]
+                await query.edit_message_text(
+                    "💱 <b>Select Currency:</b>\n\n"
+                    f"Current: {db_user.default_currency}",
+                    parse_mode="HTML",
+                    reply_markup=InlineKeyboardMarkup(keyboard),
+                )
+
+            elif setting == "notifications":
+                keyboard = [
+                    [
+                        InlineKeyboardButton(
+                            "🔔 Enable All", callback_data="notif_enable_all"
+                        )
+                    ],
+                    [
+                        InlineKeyboardButton(
+                            "🔕 Disable All", callback_data="notif_disable_all"
+                        )
+                    ],
+                    [InlineKeyboardButton("🔙 Back", callback_data="settings_back")],
+                ]
+                await query.edit_message_text(
+                    "🔔 <b>Notification Settings:</b>\n\n"
+                    "Configure your notification preferences",
+                    parse_mode="HTML",
+                    reply_markup=InlineKeyboardMarkup(keyboard),
+                )
+
+            elif setting == "about":
+                await query.edit_message_text(
+                    "ℹ️ <b>Expense Management Bot</b>\n\n"
+                    "Version: 1.0.0\n"
+                    "Built with python-telegram-bot & FastAPI\n\n"
+                    "<b>Features:</b>\n"
+                    "• Transaction tracking\n"
+                    "• Multi-card management\n"
+                    "• Email sync (Gmail)\n"
+                    "• Friend debt tracking\n"
+                    "• Expense splitting\n"
+                    "• Analytics & reports\n\n"
+                    "Developed for personal finance management",
+                    parse_mode="HTML",
+                )
+
+            elif setting == "categories":
+                from app.models.transaction import TransactionCategory
+
+                categories = session.exec(
+                    select(TransactionCategory).where(
+                        TransactionCategory.user_id == db_user.id
+                    )
+                ).all()
+
+                text = "🗂️ <b>Category Settings</b>\n\n"
+                if categories:
+                    text += f"You have {len(categories)} custom categories:\n\n"
+                    for cat in categories[:5]:  # Show first 5
+                        text += f"• {cat.name}\n"
+                    if len(categories) > 5:
+                        text += f"\n... and {len(categories) - 5} more\n"
+                else:
+                    text += "No custom categories yet.\n"
+
+                text += "\nUse /categories to view spending by category.\n"
+                text += "Use /addcategory to create custom categories."
+
+                keyboard = [
+                    [
+                        InlineKeyboardButton(
+                            "📊 View Categories", callback_data="category_view_all"
+                        )
+                    ],
+                    [InlineKeyboardButton("🔙 Back", callback_data="settings_back")],
+                ]
+                await query.edit_message_text(
+                    text, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(keyboard)
+                )
+
+            elif setting == "cards":
+                from app.models.credit_card import CreditCard
+
+                cards = session.exec(
+                    select(CreditCard).where(
+                        CreditCard.user_id == db_user.id, CreditCard.is_active == True
+                    )
+                ).all()
+
+                text = "💳 <b>Card Settings</b>\n\n"
+                if cards:
+                    text += f"You have {len(cards)} card(s) configured:\n\n"
+                    for card in cards:
+                        text += f"• {card.card_name} (*{card.last_4_digits})\n"
+                else:
+                    text += "No cards configured yet.\n"
+
+                text += "\nUse /cards to view and manage your cards.\n"
+                text += "Use /addcard to add a new card."
+
+                keyboard = [
+                    [
+                        InlineKeyboardButton(
+                            "➕ Add Card", callback_data="card_add_new"
+                        ),
+                        InlineKeyboardButton(
+                            "💳 View Cards", callback_data="menu_cards"
+                        ),
+                    ],
+                    [InlineKeyboardButton("🔙 Back", callback_data="settings_back")],
+                ]
+                await query.edit_message_text(
+                    text, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(keyboard)
+                )
+
+            elif setting == "export":
+                keyboard = [
+                    [
+                        InlineKeyboardButton(
+                            "📊 Export to Excel", callback_data="export_excel"
+                        ),
+                    ],
+                    [
+                        InlineKeyboardButton(
+                            "📄 Export CSV", callback_data="export_csv"
+                        ),
+                        InlineKeyboardButton(
+                            "📑 Export PDF", callback_data="export_pdf"
+                        ),
+                    ],
+                    [InlineKeyboardButton("🔙 Back", callback_data="settings_back")],
+                ]
+                await query.edit_message_text(
+                    "📤 <b>Export Data</b>\n\n"
+                    "Export your transaction data in various formats.\n\n"
+                    "Use /export to export all transactions to Excel.",
+                    parse_mode="HTML",
+                    reply_markup=InlineKeyboardMarkup(keyboard),
+                )
+
+            elif setting == "email":
+                keyboard = [
+                    [
+                        InlineKeyboardButton(
+                            "➕ Connect Gmail", callback_data="email_connect_gmail"
+                        )
+                    ],
+                    [
+                        InlineKeyboardButton(
+                            "📧 View Accounts", callback_data="email_view_accounts"
+                        )
+                    ],
+                    [InlineKeyboardButton("🔙 Back", callback_data="settings_back")],
+                ]
+                await query.edit_message_text(
+                    "📧 <b>Email Settings</b>\n\n"
+                    "Connect your email accounts to automatically track transactions.\n\n"
+                    "Supported providers:\n• Gmail\n• Outlook (coming soon)",
+                    parse_mode="HTML",
+                    reply_markup=InlineKeyboardMarkup(keyboard),
+                )
+
+            elif setting == "back":
+                keyboard_markup = get_settings_keyboard()
+                await query.edit_message_text(
+                    "⚙️ <b>Settings</b>\n\n"
+                    f"Timezone: {db_user.timezone}\n"
+                    f"Currency: {db_user.default_currency}\n"
+                    f"Language: {db_user.language}\n\n"
+                    "Choose a setting to configure:",
+                    parse_mode="HTML",
+                    reply_markup=keyboard_markup,
+                )
+
+            else:
+                await query.edit_message_text(
+                    f"⚙️ <b>{setting.title()} Settings</b>\n\n"
+                    "This feature is coming soon!",
+                    parse_mode="HTML",
+                )
+
+    elif data.startswith("tz_"):
+        # Timezone selection
+        timezone = data.replace("tz_", "")
+        user = update.effective_user
+
+        with Session(engine) as session:
+            db_user = session.exec(
+                select(User).where(User.telegram_id == user.id)
+            ).first()
+
+            if db_user:
+                db_user.timezone = timezone
+                session.add(db_user)
+                session.commit()
+
+                await query.edit_message_text(
+                    f"✅ Timezone updated to {timezone}", parse_mode="HTML"
+                )
+
+    elif data.startswith("curr_"):
+        # Currency selection
+        currency = data.replace("curr_", "")
+        user = update.effective_user
+
+        with Session(engine) as session:
+            db_user = session.exec(
+                select(User).where(User.telegram_id == user.id)
+            ).first()
+
+            if db_user:
+                db_user.default_currency = currency
+                session.add(db_user)
+                session.commit()
+
+                await query.edit_message_text(
+                    f"✅ Currency updated to {currency}", parse_mode="HTML"
+                )
+
+    # === NEW UI IMPROVEMENT HANDLERS ===
+
+    elif data.startswith("menu_"):
+        # Main menu actions
+        from app.telegram.keyboards import get_main_menu_keyboard
+
+        action = data.replace("menu_", "")
+        user = update.effective_user
+
+        with Session(engine) as session:
+            db_user = session.exec(
+                select(User).where(User.telegram_id == user.id)
+            ).first()
+
+            if not db_user:
+                await query.edit_message_text(
+                    "❌ User not found. Please use /start first."
+                )
+                return
+
+            if action == "add_expense":
+                keyboard = [
+                    [
+                        InlineKeyboardButton(
+                            "🔙 Back to Menu", callback_data="back_to_menu"
+                        )
+                    ]
+                ]
+                await query.edit_message_text(
+                    "💰 <b>Add Expense</b>\n\n"
+                    "Use /add &lt;amount&gt; &lt;merchant&gt; to add a transaction.\n"
+                    "Example: /add 500 Starbucks",
+                    parse_mode="HTML",
+                    reply_markup=InlineKeyboardMarkup(keyboard),
+                )
+            elif action == "view_cards" or action == "cards":
+                from app.models.credit_card import CreditCard
+
+                cards = session.exec(
+                    select(CreditCard).where(
+                        CreditCard.user_id == db_user.id, CreditCard.is_active == True
+                    )
+                ).all()
+
+                if not cards:
+                    keyboard = [
+                        [
+                            InlineKeyboardButton(
+                                "➕ Add New Card", callback_data="card_add_new"
+                            )
+                        ],
+                        [
+                            InlineKeyboardButton(
+                                "🔙 Back to Menu", callback_data="back_to_menu"
+                            )
+                        ],
+                    ]
+                    await query.edit_message_text(
+                        "💳 No credit cards found.\n\n"
+                        "Add your first card using the button below:",
+                        reply_markup=InlineKeyboardMarkup(keyboard),
+                    )
+                else:
+                    text = "💳 <b>Your Credit Cards:</b>\n\n"
+                    for i, card in enumerate(cards, 1):
+                        text += f"<b>{i}. {card.card_name}</b> ({card.card_issuer})\n"
+                        text += f"   Card: **** {card.last_4_digits}\n"
+                        if card.monthly_limit:
+                            used = card.current_balance or 0
+                            utilization = (
+                                (used / card.monthly_limit * 100)
+                                if card.monthly_limit > 0
+                                else 0
+                            )
+                            text += f"   Limit: ₹{card.monthly_limit:,.0f} | Used: ₹{used:,.0f} ({utilization:.0f}%)\n"
+                        text += "\n"
+
+                    keyboard = [
+                        [
+                            InlineKeyboardButton(
+                                "🔙 Back to Menu", callback_data="back_to_menu"
+                            )
+                        ]
+                    ]
+                    await query.edit_message_text(
+                        text,
+                        parse_mode="HTML",
+                        reply_markup=InlineKeyboardMarkup(keyboard),
+                    )
+            elif action == "friends":
+                from app.models.friend import Friend
+
+                friends = session.exec(
+                    select(Friend).where(Friend.user_id == db_user.id)
+                ).all()
+
+                if not friends:
+                    keyboard = [
+                        [
+                            InlineKeyboardButton(
+                                "➕ Add New Friend", callback_data="friend_add_new"
+                            )
+                        ],
+                        [
+                            InlineKeyboardButton(
+                                "🔙 Back to Menu", callback_data="back_to_menu"
+                            )
+                        ],
+                    ]
+                    await query.edit_message_text(
+                        "👥 No friends found.\n\n"
+                        "Add your first friend using the button below:",
+                        reply_markup=InlineKeyboardMarkup(keyboard),
+                    )
+                else:
+                    text = "👥 <b>Your Friends:</b>\n\n"
+                    for i, friend in enumerate(friends, 1):
+                        text += f"<b>{i}. {friend.friend_name}</b>\n"
+                        if friend.friend_phone:
+                            text += f"   📱 {friend.friend_phone}\n"
+                        if friend.friend_upi:
+                            text += f"   💳 {friend.friend_upi}\n"
+                        text += "\n"
+
+                    keyboard = [
+                        [
+                            InlineKeyboardButton(
+                                "🔙 Back to Menu", callback_data="back_to_menu"
+                            )
+                        ]
+                    ]
+                    await query.edit_message_text(
+                        text,
+                        parse_mode="HTML",
+                        reply_markup=InlineKeyboardMarkup(keyboard),
+                    )
+            elif action == "subscriptions":
+                from app.models.recurring_payment import RecurringPayment
+
+                subscriptions = session.exec(
+                    select(RecurringPayment).where(
+                        RecurringPayment.user_id == db_user.id,
+                        RecurringPayment.status.in_(["active", "paused"]),
+                    )
+                ).all()
+
+                if not subscriptions:
+                    keyboard = [
+                        [
+                            InlineKeyboardButton(
+                                "➕ Add Subscription", callback_data="recurring_add_new"
+                            )
+                        ],
+                        [
+                            InlineKeyboardButton(
+                                "🔙 Back to Menu", callback_data="back_to_menu"
+                            )
+                        ],
+                    ]
+                    await query.edit_message_text(
+                        "🔄 No subscriptions found.\n\n"
+                        "Add your first subscription using /addrecurring or the button below:",
+                        reply_markup=InlineKeyboardMarkup(keyboard),
+                    )
+                else:
+                    text = "🔄 <b>Your Subscriptions:</b>\n\n"
+                    for i, sub in enumerate(subscriptions, 1):
+                        status_emoji = "✅" if sub.status == "active" else "⏸️"
+                        text += f"{status_emoji} <b>{i}. {sub.service_name}</b>\n"
+                        text += f"   ₹{sub.amount:,.0f} / {sub.billing_frequency}\n"
+                        text += f"   Next billing: {sub.next_billing_date.strftime('%d %b %Y')}\n\n"
+
+                    keyboard = [
+                        [
+                            InlineKeyboardButton(
+                                "🔙 Back to Menu", callback_data="back_to_menu"
+                            )
+                        ]
+                    ]
+                    await query.edit_message_text(
+                        text,
+                        parse_mode="HTML",
+                        reply_markup=InlineKeyboardMarkup(keyboard),
+                    )
+            elif action == "transactions":
+                keyboard = [
+                    [
+                        InlineKeyboardButton(
+                            "🔙 Back to Menu", callback_data="back_to_menu"
+                        )
+                    ]
+                ]
+                await query.edit_message_text(
+                    "📋 <b>Transactions</b>\n\n"
+                    "Use /transactions to view your recent transactions.\n"
+                    "Use /transactions 30 to view last 30 days.",
+                    parse_mode="HTML",
+                    reply_markup=InlineKeyboardMarkup(keyboard),
+                )
+            elif action == "stats":
+                keyboard = [
+                    [
+                        InlineKeyboardButton(
+                            "🔙 Back to Menu", callback_data="back_to_menu"
+                        )
+                    ]
+                ]
+                await query.edit_message_text(
+                    "📊 <b>Statistics</b>\n\n"
+                    "Use /stats to view your spending analytics.\n"
+                    "Use /stats 30 for last 30 days.",
+                    parse_mode="HTML",
+                    reply_markup=InlineKeyboardMarkup(keyboard),
+                )
+            elif action == "settings":
+
+                keyboard_markup = get_settings_keyboard()
+                await query.edit_message_text(
+                    "⚙️ <b>Settings</b>\n\n"
+                    f"Timezone: {db_user.timezone}\n"
+                    f"Currency: {db_user.default_currency}\n"
+                    f"Language: {db_user.language}\n\n"
+                    "Choose a setting to configure:",
+                    parse_mode="HTML",
+                    reply_markup=keyboard_markup,
+                )
+            elif action == "help":
+                keyboard = [
+                    [
+                        InlineKeyboardButton(
+                            "🔙 Back to Menu", callback_data="back_to_menu"
+                        )
+                    ]
+                ]
+                await query.edit_message_text(
+                    "📚 <b>Help</b>\n\n"
+                    "Use /help to see all available commands and examples.",
+                    parse_mode="HTML",
+                    reply_markup=InlineKeyboardMarkup(keyboard),
+                )
+
+    elif data == "back_to_menu":
+        # Return to main menu
+        from app.telegram.keyboards import get_main_menu_keyboard
+
+        keyboard = get_main_menu_keyboard()
+        await query.edit_message_text(
+            "👋 <b>Main Menu</b>\n\n" "What would you like to do?",
+            parse_mode="HTML",
+            reply_markup=keyboard,
+        )
+
+    elif data == "export_excel":
+        await query.answer("📊 Generating Excel file...")
+        keyboard = [[InlineKeyboardButton("🔙 Back", callback_data="settings_export")]]
+        await query.edit_message_text(
+            "📊 <b>Excel Export</b>\n\n"
+            "Use /export command to generate and download your Excel file.\n\n"
+            "This will include all your transactions with full details:\n"
+            "• Date & Time\n"
+            "• Amount & Category\n"
+            "• Payment Method\n"
+            "• Description",
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(keyboard),
+        )
+
+    elif data == "export_csv":
+        keyboard = [[InlineKeyboardButton("🔙 Back", callback_data="settings_export")]]
+        await query.edit_message_text(
+            "📄 <b>CSV Export</b>\n\n"
+            "CSV export feature is coming soon!\n\n"
+            "For now, use /export to get Excel format which can be opened in any spreadsheet application.",
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(keyboard),
+        )
+
+    elif data == "export_pdf":
+        keyboard = [[InlineKeyboardButton("🔙 Back", callback_data="settings_export")]]
+        await query.edit_message_text(
+            "📑 <b>PDF Export</b>\n\n"
+            "PDF export feature is coming soon!\n\n"
+            "For now, use /export to get Excel format.",
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(keyboard),
+        )
+
+    elif data == "category_view_all":
+        user = update.effective_user
+        with Session(engine) as session:
+            db_user = session.exec(
+                select(User).where(User.telegram_id == user.id)
+            ).first()
+            if db_user:
+                from app.models.transaction import TransactionCategory
+
+                categories = session.exec(
+                    select(TransactionCategory).where(
+                        TransactionCategory.user_id == db_user.id
+                    )
+                ).all()
+
+                text = "🗂️ <b>All Categories</b>\n\n"
+                if categories:
+                    for cat in categories:
+                        text += f"• {cat.name}\n"
+                else:
+                    text += "No custom categories yet.\n\n"
+                    text += "Use /addcategory to create your first category."
+
+                keyboard = [
+                    [
+                        InlineKeyboardButton(
+                            "🔙 Back", callback_data="settings_categories"
+                        )
+                    ]
+                ]
+                await query.edit_message_text(
+                    text, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(keyboard)
+                )
+
+    elif data.startswith("card_"):
+        # Card action handlers
+        from app.models.credit_card import CreditCard
+
+        parts = data.split("_", 2)
+        action = parts[1]
+        card_id = parts[2] if len(parts) > 2 else None
+
+        if action == "add" and parts[2] == "new":
+            keyboard = [
+                [InlineKeyboardButton("🔙 Back to Menu", callback_data="back_to_menu")]
+            ]
+            await query.edit_message_text(
+                "💳 <b>Add New Card</b>\n\n"
+                "Use /addcard to add a new credit card.\n"
+                "Example: /addcard HDFC 1234 20000",
+                parse_mode="HTML",
+                reply_markup=InlineKeyboardMarkup(keyboard),
+            )
+        elif action == "usage" and card_id:
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    await query.edit_message_text(
+                        f"📊 <b>Card Usage</b>\n\n"
+                        f"Use /cardusage to view detailed usage for this card.",
+                        parse_mode="HTML",
+                    )
+        elif action == "edit" and card_id:
+            await query.edit_message_text(
+                "✏️ <b>Edit Card</b>\n\n" "Card editing feature coming soon!",
+                parse_mode="HTML",
+            )
+        elif action == "delete" and card_id:
+            await query.edit_message_text(
+                "🗑️ <b>Delete Card</b>\n\n"
+                "Are you sure you want to delete this card?\n"
+                "This action cannot be undone.",
+                parse_mode="HTML",
+            )
+
+    elif data.startswith("friend_"):
+        # Friend action handlers
+        from app.models.friend import Friend
+
+        parts = data.split("_", 2)
+        action = parts[1]
+        friend_id = parts[2] if len(parts) > 2 else None
+
+        if action == "add" and parts[2] == "new":
+            keyboard = [
+                [InlineKeyboardButton("🔙 Back to Menu", callback_data="back_to_menu")]
+            ]
+            await query.edit_message_text(
+                "👥 <b>Add New Friend</b>\n\n"
+                "Use /addfriend &lt;name&gt; to add a friend.\n"
+                "Example: /addfriend John",
+                parse_mode="HTML",
+                reply_markup=InlineKeyboardMarkup(keyboard),
+            )
+        elif action == "lend" and friend_id:
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    friend = session.exec(
+                        select(Friend).where(Friend.id == uuid.UUID(friend_id))
+                    ).first()
+                    if friend:
+                        await query.edit_message_text(
+                            f"💸 <b>Lend Money to {friend.friend_name}</b>\n\n"
+                            f"Use /lend &lt;amount&gt; {friend.friend_name} &lt;reason&gt;\n"
+                            f"Example: /lend 500 {friend.friend_name} Lunch",
+                            parse_mode="HTML",
+                        )
+        elif action == "borrow" and friend_id:
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    friend = session.exec(
+                        select(Friend).where(Friend.id == uuid.UUID(friend_id))
+                    ).first()
+                    if friend:
+                        await query.edit_message_text(
+                            f"💰 <b>Borrow Money from {friend.friend_name}</b>\n\n"
+                            f"Use /borrow &lt;amount&gt; {friend.friend_name} &lt;reason&gt;\n"
+                            f"Example: /borrow 500 {friend.friend_name} Dinner",
+                            parse_mode="HTML",
+                        )
+        elif action == "settle" and friend_id:
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    friend = session.exec(
+                        select(Friend).where(Friend.id == uuid.UUID(friend_id))
+                    ).first()
+                    if friend:
+                        await query.edit_message_text(
+                            f"✅ <b>Settle with {friend.friend_name}</b>\n\n"
+                            f"Use /settle {friend.friend_name} to record settlement.\n"
+                            f"Example: /settle {friend.friend_name}",
+                            parse_mode="HTML",
+                        )
+        elif action == "history" and friend_id:
+            await query.edit_message_text(
+                "📜 <b>Transaction History</b>\n\n"
+                "Transaction history feature coming soon!",
+                parse_mode="HTML",
+            )
+        elif action == "remove" and friend_id:
+            await query.edit_message_text(
+                "🗑️ <b>Remove Friend</b>\n\n" "Friend removal feature coming soon!",
+                parse_mode="HTML",
+            )
+
+    elif data.startswith("balance_"):
+        # Balance action handlers
+        from app.models.friend import Friend
+
+        parts = data.split("_", 2)
+        action = parts[1]
+        friend_id = parts[2] if len(parts) > 2 else None
+
+        if action == "settle" and friend_id:
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    friend = session.exec(
+                        select(Friend).where(Friend.id == uuid.UUID(friend_id))
+                    ).first()
+                    if friend:
+                        await query.edit_message_text(
+                            f"✅ <b>Settle Full Balance</b>\n\n"
+                            f"Use /settle {friend.friend_name} to record full settlement.",
+                            parse_mode="HTML",
+                        )
+        elif action == "partial" and friend_id:
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    friend = session.exec(
+                        select(Friend).where(Friend.id == uuid.UUID(friend_id))
+                    ).first()
+                    if friend:
+                        await query.edit_message_text(
+                            f"💵 <b>Partial Settlement</b>\n\n"
+                            f"Use /settle {friend.friend_name} &lt;amount&gt; for partial payment.\n"
+                            f"Example: /settle {friend.friend_name} 200",
+                            parse_mode="HTML",
+                        )
+        elif action == "remind" and friend_id:
+            await query.edit_message_text(
+                "🔔 <b>Remind Friend</b>\n\n" "Reminder feature coming soon!",
+                parse_mode="HTML",
+            )
+        elif action == "mark" and friend_id:
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    friend = session.exec(
+                        select(Friend).where(Friend.id == uuid.UUID(friend_id))
+                    ).first()
+                    if friend:
+                        await query.edit_message_text(
+                            f"✅ <b>Mark as Settled</b>\n\n"
+                            f"Use /markassettled {friend.friend_name} to mark transactions as settled.",
+                            parse_mode="HTML",
+                        )
+        elif action == "history" and friend_id:
+            await query.edit_message_text(
+                "📜 <b>Balance History</b>\n\n" "Balance history feature coming soon!",
+                parse_mode="HTML",
+            )
+
+    elif data.startswith("recurring_"):
+        # Recurring payment management handlers
+        from app.models.recurring_payment import RecurringPayment
+
+        parts = data.split("_", 2)
+        action = parts[1]
+        recurring_id = parts[2] if len(parts) > 2 else None
+
+        if action == "add" and parts[2] == "new":
+            keyboard = [
+                [InlineKeyboardButton("🔙 Back to Menu", callback_data="back_to_menu")]
+            ]
+            await query.edit_message_text(
+                "🔄 <b>Add Subscription</b>\n\n"
+                "Use /addrecurring to add a new subscription.\n"
+                "This will start an interactive setup process.",
+                parse_mode="HTML",
+                reply_markup=InlineKeyboardMarkup(keyboard),
+            )
+        elif action == "edit" and recurring_id:
+            await query.edit_message_text(
+                "✏️ <b>Edit Subscription</b>\n\n"
+                "Subscription editing feature coming soon!",
+                parse_mode="HTML",
+            )
+        elif action == "pause" and recurring_id:
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    sub = session.exec(
+                        select(RecurringPayment).where(
+                            RecurringPayment.id == uuid.UUID(recurring_id)
+                        )
+                    ).first()
+                    if sub:
+                        sub.status = "paused"
+                        session.add(sub)
+                        session.commit()
+                        await query.edit_message_text(
+                            f"⏸️ <b>Subscription Paused</b>\n\n"
+                            f"{sub.service_name} has been paused.",
+                            parse_mode="HTML",
+                        )
+        elif action == "resume" and recurring_id:
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    sub = session.exec(
+                        select(RecurringPayment).where(
+                            RecurringPayment.id == uuid.UUID(recurring_id)
+                        )
+                    ).first()
+                    if sub:
+                        sub.status = "active"
+                        session.add(sub)
+                        session.commit()
+                        await query.edit_message_text(
+                            f"▶️ <b>Subscription Resumed</b>\n\n"
+                            f"{sub.service_name} has been resumed.",
+                            parse_mode="HTML",
+                        )
+        elif action == "changecard" and recurring_id:
+            await query.edit_message_text(
+                "💳 <b>Change Card</b>\n\n" "Card change feature coming soon!",
+                parse_mode="HTML",
+            )
+        elif action == "history" and recurring_id:
+            await query.edit_message_text(
+                "📜 <b>Payment History</b>\n\n" "Payment history feature coming soon!",
+                parse_mode="HTML",
+            )
+        elif action == "delete" and recurring_id:
+            await query.edit_message_text(
+                "🗑️ <b>Delete Subscription</b>\n\n"
+                "Subscription deletion feature coming soon!",
+                parse_mode="HTML",
+            )
+
+    else:
+        await query.edit_message_text("Unknown action")
+
+
+def register_handlers(app: Application):
+    """
+    Register all bot handlers
+    """
+    # Command handlers
+    app.add_handler(CommandHandler("start", start_command))
+    app.add_handler(CommandHandler("help", help_command))
+    app.add_handler(CommandHandler("cancel", cancel_command))
+    app.add_handler(CommandHandler("add", add_transaction_command))
+    app.add_handler(CommandHandler("transactions", transactions_command))
+    app.add_handler(CommandHandler("categories", categories_command))
+    app.add_handler(CommandHandler("cards", cards_command))
+    app.add_handler(CommandHandler("addcard", addcard_command))
+    app.add_handler(CommandHandler("friends", friends_command))
+    app.add_handler(CommandHandler("addfriend", addfriend_command))
+    app.add_handler(CommandHandler("balances", balances_command))
+    app.add_handler(CommandHandler("borrow", borrow_command))
+    app.add_handler(CommandHandler("lend", lend_command))
+    app.add_handler(CommandHandler("recurring", recurring_command))
+    app.add_handler(CommandHandler("stats", stats_command))
+    app.add_handler(CommandHandler("export", export_command))
+    app.add_handler(CommandHandler("settings", settings_command))
+
+    # New feature commands
+    app.add_handler(CommandHandler("search", search_command))
+    app.add_handler(CommandHandler("trends", trends_command))
+    app.add_handler(CommandHandler("setbudget", setbudget_command))
+    app.add_handler(CommandHandler("budgetstatus", budgetstatus_command))
+    app.add_handler(CommandHandler("cardusage", cardusage_command))
+
+    # Conversation handlers (must be added before callback handlers)
+    app.add_handler(split_conversation)
+    app.add_handler(recurring_conversation)
+
+    # New feature conversation handlers
+    app.add_handler(loan_conv_handler)
+    app.add_handler(loan_repay_conv_handler)
+    app.add_handler(deleteloan_conv_handler)
+    app.add_handler(emi_conv_handler)
+    app.add_handler(emipay_conv_handler)
+    app.add_handler(deleteemi_conv_handler)
+
+    # New feature view commands
+    app.add_handler(CommandHandler("loans", loans_command))
+    app.add_handler(CommandHandler("emis", emis_command))
+    app.add_handler(CommandHandler("wallets", wallets_command))
+
+    # New feature commands
+    app.add_handler(CommandHandler("transfer", transfer_command))
+    app.add_handler(CommandHandler("addwallet", wallet_add_command))
+    app.add_handler(CommandHandler("walletload", wallet_load_command))
+
+    # Other split-related commands
+    app.add_handler(CommandHandler("splits", splits_command))
+    app.add_handler(CommandHandler("settle", settle_command))
+    app.add_handler(CommandHandler("settlewith", settlewith_command))
+    app.add_handler(CommandHandler("friendpaid", friendpaid_command))
+    app.add_handler(CommandHandler("recordsettlement", recordsettlement_command))
+    app.add_handler(CommandHandler("markassettled", markassettled_command))
+
+    # Callback query handler (for inline buttons)
+    app.add_handler(
+        CallbackQueryHandler(
+            handle_markassettled_confirmation, pattern="^markassettled_"
+        )
+    )
+    app.add_handler(
+        CallbackQueryHandler(handle_settlement_direction, pattern="^settle_direction_")
+    )
+    app.add_handler(
+        CallbackQueryHandler(handle_split_method_selection, pattern="^split_method_")
+    )
+    app.add_handler(
+        CallbackQueryHandler(handle_split_method_selection, pattern="^split_cancel$")
+    )
+    app.add_handler(CallbackQueryHandler(handle_quick_action, pattern="^quick_"))
+    app.add_handler(CallbackQueryHandler(button_callback))
+
+    # Message handlers for smart interactions (must be last)
+    # Handle follow-up messages for quick actions
+    app.add_handler(
+        MessageHandler(filters.TEXT & ~filters.COMMAND, handle_followup_message),
+        group=1,
+    )
+    # Handle amount messages (e.g., "500", "500 for food")
+    app.add_handler(
+        MessageHandler(
+            filters.Regex(r"^\d+(?:\.\d+)?(?:\s+.*)?$") & ~filters.COMMAND,
+            handle_amount_message,
+        ),
+        group=0,
+    )

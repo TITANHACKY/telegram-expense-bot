@@ -1,0 +1,141 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environment
+venv/
+env/
+ENV/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Environment Variables
+.env
+.env.local
+.env.*.local
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs
+logs/
+*.log
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Alembic
+# Keep alembic/ but ignore specific generated files if needed
+alembic.ini.bak
+
+# Google Credentials
+service_account.json
+credentials.json
+token.pickle
+
+# Email sync data
+email_sync_data/
+*.eml
+
+# Excel/CSV exports
+exports/
+*.xlsx
+*.csv
+*.xls
+
+# Backup files
+*.bak
+*.backup
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.temp
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon
+
+# Thumbnails
+._*
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Linux
+.fuse_hidden*
+.directory
+.Trash-*
+
+# Ngrok
+ngrok
+*.ngrok
+
+# Sensitive data
+secrets/
+credentials/
+*.pem
+*.key
+*.crt
+
+# Database instance
+instance/
+expense_bot.db
+
+# Deployment
+.deploy/
+deploy.sh
+
+# Documentation drafts
+*.draft.md
+notes.txt
+
+# Python distribution
+MANIFEST
+pip-wheel-metadata/
+share/python-wheels/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# Testing coverage
+coverage.xml
+*.cover
+.hypothesis/
+.nox/
