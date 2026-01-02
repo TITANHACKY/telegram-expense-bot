@@ -13,7 +13,7 @@ from app.config import settings
 # Synchronous engine (for Alembic migrations)
 engine = create_engine(
     settings.DATABASE_URL_SYNC,
-    echo=settings.DEBUG,
+    echo=False,  # Disable SQL query logging
     pool_pre_ping=True,
     pool_size=10,
     max_overflow=20,
@@ -22,7 +22,7 @@ engine = create_engine(
 # Async engine (for application)
 async_engine = create_async_engine(
     settings.DATABASE_URL,
-    echo=settings.DEBUG,
+    echo=False,  # Disable SQL query logging
     pool_pre_ping=True,
     pool_size=10,
     max_overflow=20,

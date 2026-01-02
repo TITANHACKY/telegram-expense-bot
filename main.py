@@ -8,6 +8,9 @@ Main entry point for the application with:
 - Background task scheduling
 """
 
+import logging
+import os
+from pathlib import Path
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,6 +23,34 @@ from app.database import create_db_and_tables, engine
 from app.telegram.handlers import register_handlers
 from app.api import transactions, credit_cards, friends, analytics
 
+# Configure logging
+log_dir = Path(settings.LOG_FILE).parent
+log_dir.mkdir(parents=True, exist_ok=True)
+
+# Create formatters
+formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+
+# Create handlers
+console_handler = logging.StreamHandler()
+console_handler.setLevel(getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO))
+console_handler.setFormatter(formatter)
+
+app_log_handler = logging.FileHandler(settings.LOG_FILE)
+app_log_handler.setLevel(getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO))
+app_log_handler.setFormatter(formatter)
+
+error_log_handler = logging.FileHandler(log_dir / "error.log")
+error_log_handler.setLevel(logging.ERROR)
+error_log_handler.setFormatter(formatter)
+
+# Configure root logger
+logging.basicConfig(
+    level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
+    handlers=[console_handler, app_log_handler, error_log_handler],
+)
+
+logger = logging.getLogger(__name__)
+
 # Initialize Telegram bot application
 telegram_app: Application = None
 
@@ -31,11 +62,11 @@ async def lifespan(app: FastAPI):
     Handles startup and shutdown events
     """
     # Startup
-    print("🚀 Starting Expense Management Bot...")
+    logger.info("🚀 Starting Expense Management Bot...")
 
     # Create database tables
     create_db_and_tables()
-    print("✅ Database initialized")
+    logger.info("✅ Database initialized")
 
     # Initialize Telegram bot
     global telegram_app
@@ -66,36 +97,38 @@ async def lifespan(app: FastAPI):
     set_telegram_app(telegram_app)
     set_email_sync_telegram_app(telegram_app)  # Also set for email sync
     scheduler = start_scheduler()
-    print("✅ Background scheduler started")
+    logger.info("✅ Background scheduler started")
 
-    print(f"✅ Telegram Bot initialized: @{telegram_app.bot.username}")
+    logger.info(f"✅ Telegram Bot initialized: @{telegram_app.bot.username}")
 
     # Set webhook
     webhook_url = f"{settings.WEBHOOK_URL}{settings.TELEGRAM_WEBHOOK_PATH}"
     await telegram_app.bot.set_webhook(
         url=webhook_url, allowed_updates=["message", "callback_query", "inline_query"]
     )
-    print(f"✅ Telegram webhook set to: {webhook_url}")
+    logger.info(f"✅ Telegram webhook set to: {webhook_url}")
 
     # Store telegram app in state for access in routes
     app.state.telegram_app = telegram_app
 
-    print(f"🎉 Application started successfully on {settings.HOST}:{settings.PORT}")
-    print(f"📚 API Documentation: http://{settings.HOST}:{settings.PORT}/docs")
+    logger.info(
+        f"🎉 Application started successfully on {settings.HOST}:{settings.PORT}"
+    )
+    logger.info(f"📚 API Documentation: http://{settings.HOST}:{settings.PORT}/docs")
 
     yield
 
     # Shutdown
-    print("🛑 Shutting down...")
+    logger.info("🛑 Shutting down...")
 
     # Stop scheduler
     stop_scheduler()
-    print("✅ Background scheduler stopped")
+    logger.info("✅ Background scheduler stopped")
 
     await telegram_app.stop()
     await telegram_app.shutdown()
-    print("✅ Bot shutdown complete")
-    print("✅ Application stopped")
+    logger.info("✅ Bot shutdown complete")
+    logger.info("✅ Application stopped")
 
 
 # Create FastAPI app
