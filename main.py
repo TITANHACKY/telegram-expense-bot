@@ -254,20 +254,12 @@ async def email_webhook(request: Request):
 
 
 # Include API routers
-app.include_router(
-    transactions.router, prefix="/api/transactions", tags=["Transactions"]
-)
+# app.include_router(
+#     transactions.router, prefix="/api/transactions", tags=["Transactions"]
+# )
 
-app.include_router(credit_cards.router, prefix="/api/cards", tags=["Credit Cards"])
+# app.include_router(credit_cards.router, prefix="/api/cards", tags=["Credit Cards"])
 
-app.include_router(friends.router, prefix="/api/friends", tags=["Friends & Debts"])
+# app.include_router(friends.router, prefix="/api/friends", tags=["Friends & Debts"])
 
-app.include_router(analytics.router, prefix="/api/analytics", tags=["Analytics"])
-
-
-if __name__ == "__main__":
-    import uvicorn
-
-    uvicorn.run(
-        "main:app", host=settings.HOST, port=settings.PORT, reload=settings.DEBUG
-    )
+# app.include_router(analytics.router, prefix="/api/analytics", tags=["Analytics"])
