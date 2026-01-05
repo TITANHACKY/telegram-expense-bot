@@ -4,6 +4,7 @@ Registers all command and callback handlers
 """
 
 import uuid
+from datetime import datetime
 
 from sqlmodel import Session, select
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -23,6 +24,7 @@ from app.telegram.commands import (
     add_transaction_command,
     addcard_command,
     addfriend_command,
+    addpast_command,
     balances_command,
     borrow_command,
     budgetstatus_command,
@@ -32,6 +34,7 @@ from app.telegram.commands import (
     categories_command,
     export_command,
     friendpaid_command,
+    friendpaidpast_command,
     friends_command,
     handle_markassettled_confirmation,
     help_command,
@@ -44,6 +47,7 @@ from app.telegram.commands import (
     settings_command,
     settle_command,
     settlewith_command,
+    splitpast_command,
     splits_command,
     start_command,
     stats_command,
@@ -381,7 +385,6 @@ async def button_callback(update, context):
 
                     if all(p.status == "settled" for p in all_participants):
                         split.status = "settled"
-                        from datetime import datetime
 
                         split.updated_at = datetime.utcnow()
                         session.add(split)
@@ -738,12 +741,12 @@ async def button_callback(update, context):
                         ],
                     ]
                     await query.edit_message_text(
-                        "💳 No credit cards found.\n\n"
+                        "💳 No cards found.\n\n"
                         "Add your first card using the button below:",
                         reply_markup=InlineKeyboardMarkup(keyboard),
                     )
                 else:
-                    text = "💳 <b>Your Credit Cards:</b>\n\n"
+                    text = "💳 <b>Your Cards:</b>\n\n"
                     for i, card in enumerate(cards, 1):
                         text += f"<b>{i}. {card.card_name}</b> ({card.card_issuer})\n"
                         text += f"   Card: **** {card.last_4_digits}\n"
@@ -816,7 +819,7 @@ async def button_callback(update, context):
                         parse_mode="HTML",
                         reply_markup=InlineKeyboardMarkup(keyboard),
                     )
-            elif action == "subscriptions":
+            elif action == "subscriptions" or action == "recurring":
                 from app.models.recurring_payment import RecurringPayment
 
                 subscriptions = session.exec(
@@ -1015,7 +1018,7 @@ async def button_callback(update, context):
             ]
             await query.edit_message_text(
                 "💳 <b>Add New Card</b>\n\n"
-                "Use /addcard to add a new credit card.\n"
+                "Use /addcard to add a new card.\n"
                 "Example: /addcard HDFC 1234 20000",
                 parse_mode="HTML",
                 reply_markup=InlineKeyboardMarkup(keyboard),
@@ -1027,23 +1030,158 @@ async def button_callback(update, context):
                     select(User).where(User.telegram_id == user.id)
                 ).first()
                 if db_user:
+                    keyboard = [[
+                        InlineKeyboardButton("🔙 Back", callback_data="menu_cards")
+                    ]]
                     await query.edit_message_text(
                         f"📊 <b>Card Usage</b>\n\n"
                         f"Use /cardusage to view detailed usage for this card.",
                         parse_mode="HTML",
+                        reply_markup=InlineKeyboardMarkup(keyboard),
                     )
         elif action == "edit" and card_id:
-            await query.edit_message_text(
-                "✏️ <b>Edit Card</b>\n\n" "Card editing feature coming soon!",
-                parse_mode="HTML",
-            )
+            # Show card edit options
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    from app.models.credit_card import CreditCard
+                    
+                    card = session.get(CreditCard, uuid.UUID(card_id))
+                    
+                    if card and card.user_id == db_user.id:
+                        keyboard = [
+                            [
+                                InlineKeyboardButton(
+                                    "🏷️ Edit Name",
+                                    callback_data=f"card_editfield_name_{card_id}"
+                                )
+                            ],
+                            [
+                                InlineKeyboardButton(
+                                    "💰 Edit Limit",
+                                    callback_data=f"card_editfield_limit_{card_id}"
+                                )
+                            ],
+                            [
+                                InlineKeyboardButton(
+                                    "📅 Edit Billing Day",
+                                    callback_data=f"card_editfield_billing_{card_id}"
+                                )
+                            ],
+                            [
+                                InlineKeyboardButton(
+                                    "🔙 Back",
+                                    callback_data="menu_cards"
+                                )
+                            ]
+                        ]
+                        
+                        await query.edit_message_text(
+                            f"✏️ <b>Edit Card: {card.card_name}</b>\n\n"
+                            f"Card: ****{card.last_4_digits}\n"
+                            f"Limit: ₹{card.monthly_limit:,.0f if card.monthly_limit else 0}\n"
+                            f"Billing Day: {card.billing_day if card.billing_day else 'Not set'}\n\n"
+                            f"What would you like to edit?",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
+                            parse_mode="HTML",
+                        )
+        elif action == "editfield" and card_id:
+            # Handle field editing
+            parts = data.split("_")
+            field = parts[2] if len(parts) > 2 else None
+            card_id = parts[3] if len(parts) > 3 else None
+            
+            if field and card_id:
+                context.user_data["editing_card_id"] = card_id
+                context.user_data["editing_card_field"] = field
+                
+                if field == "name":
+                    await query.edit_message_text(
+                        "🏷️ <b>Edit Card Name</b>\n\n"
+                        "Send the new card name:",
+                        parse_mode="HTML",
+                    )
+                    context.user_data["awaiting_card_name"] = True
+                elif field == "limit":
+                    await query.edit_message_text(
+                        "💰 <b>Edit Monthly Limit</b>\n\n"
+                        "Send the new monthly limit (number only):",
+                        parse_mode="HTML",
+                    )
+                    context.user_data["awaiting_card_limit"] = True
+                elif field == "billing":
+                    await query.edit_message_text(
+                        "📅 <b>Edit Billing Day</b>\n\n"
+                        "Send the billing day (1-31):",
+                        parse_mode="HTML",
+                    )
+                    context.user_data["awaiting_card_billing"] = True
         elif action == "delete" and card_id:
-            await query.edit_message_text(
-                "🗑️ <b>Delete Card</b>\n\n"
-                "Are you sure you want to delete this card?\n"
-                "This action cannot be undone.",
-                parse_mode="HTML",
-            )
+            # Confirm card deletion
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    from app.models.credit_card import CreditCard
+                    
+                    card = session.get(CreditCard, uuid.UUID(card_id))
+                    
+                    if card and card.user_id == db_user.id:
+                        keyboard = [
+                            [
+                                InlineKeyboardButton(
+                                    "✅ Yes, Delete",
+                                    callback_data=f"card_confirmdelete_{card_id}"
+                                )
+                            ],
+                            [
+                                InlineKeyboardButton(
+                                    "❌ Cancel",
+                                    callback_data="menu_cards"
+                                )
+                            ]
+                        ]
+                        
+                        await query.edit_message_text(
+                            f"🗑️ <b>Delete Card?</b>\n\n"
+                            f"Are you sure you want to delete <b>{card.card_name}</b> (****{card.last_4_digits})?\n\n"
+                            f"⚠️ This will mark the card as inactive, but transaction history will be preserved.",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
+                            parse_mode="HTML",
+                        )
+        elif action == "confirmdelete" and card_id:
+            # Actually delete (deactivate) the card
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    from app.models.credit_card import CreditCard
+                    
+                    card = session.get(CreditCard, uuid.UUID(card_id))
+                    
+                    if card and card.user_id == db_user.id:
+                        card_name = card.card_name
+                        card.is_active = False
+                        card.updated_at = datetime.utcnow()
+                        session.add(card)
+                        session.commit()
+                        
+                        keyboard = [[
+                            InlineKeyboardButton("🔙 Back", callback_data="menu_cards")
+                        ]]
+                        await query.edit_message_text(
+                            f"✅ <b>{card_name}</b> has been deactivated.\n\n"
+                            f"Transaction history has been preserved.",
+                            parse_mode="HTML",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
+                        )
 
     elif data.startswith("friend_"):
         # Friend action handlers
@@ -1075,11 +1213,15 @@ async def button_callback(update, context):
                         select(Friend).where(Friend.id == uuid.UUID(friend_id))
                     ).first()
                     if friend:
+                        keyboard = [[
+                            InlineKeyboardButton("🔙 Back", callback_data="menu_friends")
+                        ]]
                         await query.edit_message_text(
                             f"💸 <b>Lend Money to {friend.friend_name}</b>\n\n"
                             f"Use /lend &lt;amount&gt; {friend.friend_name} &lt;reason&gt;\n"
                             f"Example: /lend 500 {friend.friend_name} Lunch",
                             parse_mode="HTML",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
                         )
         elif action == "borrow" and friend_id:
             user = update.effective_user
@@ -1092,11 +1234,15 @@ async def button_callback(update, context):
                         select(Friend).where(Friend.id == uuid.UUID(friend_id))
                     ).first()
                     if friend:
+                        keyboard = [[
+                            InlineKeyboardButton("🔙 Back", callback_data="menu_friends")
+                        ]]
                         await query.edit_message_text(
                             f"💰 <b>Borrow Money from {friend.friend_name}</b>\n\n"
                             f"Use /borrow &lt;amount&gt; {friend.friend_name} &lt;reason&gt;\n"
                             f"Example: /borrow 500 {friend.friend_name} Dinner",
                             parse_mode="HTML",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
                         )
         elif action == "settle" and friend_id:
             user = update.effective_user
@@ -1109,23 +1255,149 @@ async def button_callback(update, context):
                         select(Friend).where(Friend.id == uuid.UUID(friend_id))
                     ).first()
                     if friend:
+                        keyboard = [[
+                            InlineKeyboardButton("🔙 Back", callback_data="menu_friends")
+                        ]]
                         await query.edit_message_text(
                             f"✅ <b>Settle with {friend.friend_name}</b>\n\n"
                             f"Use /settle {friend.friend_name} to record settlement.\n"
                             f"Example: /settle {friend.friend_name}",
                             parse_mode="HTML",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
                         )
         elif action == "history" and friend_id:
-            await query.edit_message_text(
-                "📜 <b>Transaction History</b>\n\n"
-                "Transaction history feature coming soon!",
-                parse_mode="HTML",
-            )
+            # Show friend transaction history
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    from app.models.friend import PeerTransaction
+                    
+                    friend = session.exec(
+                        select(Friend).where(Friend.id == uuid.UUID(friend_id))
+                    ).first()
+                    
+                    if friend:
+                        # Get all peer transactions with this friend
+                        transactions = session.exec(
+                            select(PeerTransaction).where(
+                                PeerTransaction.user_id == db_user.id,
+                                PeerTransaction.friend_id == friend.id
+                            ).order_by(PeerTransaction.transaction_date.desc())
+                        ).all()
+                        
+                        if transactions:
+                            text = f"📜 <b>Transaction History with {friend.friend_name}</b>\n\n"
+                            
+                            for txn in transactions[:15]:  # Show last 15
+                                status_emoji = {
+                                    "pending": "⏳",
+                                    "partial": "🔶",
+                                    "settled": "✅"
+                                }.get(txn.status, "❓")
+                                
+                                type_emoji = "📈" if txn.transaction_type == "lend" else "📉"
+                                type_text = "You lent" if txn.transaction_type == "lend" else "You borrowed"
+                                
+                                text += f"{status_emoji} {type_emoji} {type_text} ₹{txn.amount}\n"
+                                text += f"   {txn.transaction_date.strftime('%d %b %Y')}\n"
+                                if txn.description:
+                                    text += f"   {txn.description}\n"
+                                text += "\n"
+                        else:
+                            text = f"📜 <b>Transaction History with {friend.friend_name}</b>\n\n"
+                            text += "No transactions yet."
+                        
+                        keyboard = [[
+                            InlineKeyboardButton("🔙 Back", callback_data="menu_friends")
+                        ]]
+                        
+                        await query.edit_message_text(
+                            text,
+                            parse_mode="HTML",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
+                        )
         elif action == "remove" and friend_id:
-            await query.edit_message_text(
-                "🗑️ <b>Remove Friend</b>\n\n" "Friend removal feature coming soon!",
-                parse_mode="HTML",
-            )
+            # Confirm friend removal
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    friend = session.exec(
+                        select(Friend).where(
+                            Friend.id == uuid.UUID(friend_id),
+                            Friend.user_id == db_user.id
+                        )
+                    ).first()
+                    
+                    if friend:
+                        # Check if there are unsettled transactions
+                        from app.models.friend import PeerTransaction
+                        unsettled = session.exec(
+                            select(PeerTransaction).where(
+                                PeerTransaction.user_id == db_user.id,
+                                PeerTransaction.friend_id == friend.id,
+                                PeerTransaction.status != "settled"
+                            )
+                        ).all()
+                        
+                        warning = ""
+                        if unsettled:
+                            warning = f"\n\n⚠️ <b>Warning:</b> There are {len(unsettled)} unsettled transaction(s) with this friend."
+                        
+                        keyboard = [
+                            [
+                                InlineKeyboardButton(
+                                    "✅ Yes, Remove",
+                                    callback_data=f"friend_confirmremove_{friend_id}"
+                                )
+                            ],
+                            [
+                                InlineKeyboardButton(
+                                    "❌ Cancel",
+                                    callback_data="menu_friends"
+                                )
+                            ]
+                        ]
+                        
+                        await query.edit_message_text(
+                            f"🗑️ <b>Remove {friend.friend_name}?</b>\n\n"
+                            f"This will permanently remove this friend from your list.{warning}",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
+                            parse_mode="HTML",
+                        )
+        elif action == "confirmremove" and friend_id:
+            # Actually remove the friend
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    friend = session.exec(
+                        select(Friend).where(
+                            Friend.id == uuid.UUID(friend_id),
+                            Friend.user_id == db_user.id
+                        )
+                    ).first()
+                    
+                    if friend:
+                        friend_name = friend.friend_name
+                        session.delete(friend)
+                        session.commit()
+                        
+                        keyboard = [[
+                            InlineKeyboardButton("🔙 Back", callback_data="menu_friends")
+                        ]]
+                        await query.edit_message_text(
+                            f"✅ <b>{friend_name}</b> has been removed from your friends list.",
+                            parse_mode="HTML",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
+                        )
 
     elif data.startswith("balance_"):
         # Balance action handlers
@@ -1146,10 +1418,14 @@ async def button_callback(update, context):
                         select(Friend).where(Friend.id == uuid.UUID(friend_id))
                     ).first()
                     if friend:
+                        keyboard = [[
+                            InlineKeyboardButton("🔙 Back", callback_data="menu_friends")
+                        ]]
                         await query.edit_message_text(
                             f"✅ <b>Settle Full Balance</b>\n\n"
                             f"Use /settle {friend.friend_name} to record full settlement.",
                             parse_mode="HTML",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
                         )
         elif action == "partial" and friend_id:
             user = update.effective_user
@@ -1162,17 +1438,79 @@ async def button_callback(update, context):
                         select(Friend).where(Friend.id == uuid.UUID(friend_id))
                     ).first()
                     if friend:
+                        keyboard = [[
+                            InlineKeyboardButton("🔙 Back", callback_data="menu_friends")
+                        ]]
                         await query.edit_message_text(
                             f"💵 <b>Partial Settlement</b>\n\n"
                             f"Use /settle {friend.friend_name} &lt;amount&gt; for partial payment.\n"
                             f"Example: /settle {friend.friend_name} 200",
                             parse_mode="HTML",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
                         )
         elif action == "remind" and friend_id:
-            await query.edit_message_text(
-                "🔔 <b>Remind Friend</b>\n\n" "Reminder feature coming soon!",
-                parse_mode="HTML",
-            )
+            # Send reminder about pending payment
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    from app.models.friend import PeerTransaction
+                    
+                    friend = session.exec(
+                        select(Friend).where(Friend.id == uuid.UUID(friend_id))
+                    ).first()
+                    
+                    if friend:
+                        # Calculate pending amount
+                        from sqlalchemy import func
+                        
+                        lent = session.exec(
+                            select(func.sum(PeerTransaction.amount)).where(
+                                PeerTransaction.user_id == db_user.id,
+                                PeerTransaction.friend_id == friend.id,
+                                PeerTransaction.transaction_type == "lend",
+                                PeerTransaction.status != "settled"
+                            )
+                        ).one() or Decimal(0)
+                        
+                        borrowed = session.exec(
+                            select(func.sum(PeerTransaction.amount)).where(
+                                PeerTransaction.user_id == db_user.id,
+                                PeerTransaction.friend_id == friend.id,
+                                PeerTransaction.transaction_type == "borrow",
+                                PeerTransaction.status != "settled"
+                            )
+                        ).one() or Decimal(0)
+                        
+                        balance = lent - borrowed
+                        
+                        if balance > 0:
+                            reminder_text = (
+                                f"🔔 <b>Payment Reminder</b>\n\n"
+                                f"Reminder sent to {friend.friend_name}!\n\n"
+                                f"Outstanding amount: ₹{balance}\n\n"
+                            )
+                            
+                            if friend.friend_phone:
+                                reminder_text += f"You can contact them at: {friend.friend_phone}\n"
+                            if friend.friend_upi:
+                                reminder_text += f"UPI ID: {friend.friend_upi}\n"
+                                
+                            reminder_text += "\n💬 You can manually send them a message with the pending amount."
+                        else:
+                            reminder_text = f"ℹ️ No pending payment from {friend.friend_name}."
+                        
+                        keyboard = [[
+                            InlineKeyboardButton("🔙 Back", callback_data="menu_friends")
+                        ]]
+                        
+                        await query.edit_message_text(
+                            reminder_text,
+                            parse_mode="HTML",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
+                        )
         elif action == "mark" and friend_id:
             user = update.effective_user
             with Session(engine) as session:
@@ -1184,19 +1522,76 @@ async def button_callback(update, context):
                         select(Friend).where(Friend.id == uuid.UUID(friend_id))
                     ).first()
                     if friend:
+                        keyboard = [[
+                            InlineKeyboardButton("🔙 Back", callback_data="menu_friends")
+                        ]]
                         await query.edit_message_text(
                             f"✅ <b>Mark as Settled</b>\n\n"
                             f"Use /markassettled {friend.friend_name} to mark transactions as settled.",
                             parse_mode="HTML",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
                         )
         elif action == "history" and friend_id:
-            await query.edit_message_text(
-                "📜 <b>Balance History</b>\n\n" "Balance history feature coming soon!",
-                parse_mode="HTML",
-            )
+            # Show balance history for this friend
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    from app.models.friend import PeerTransaction
+                    
+                    friend = session.exec(
+                        select(Friend).where(Friend.id == uuid.UUID(friend_id))
+                    ).first()
+                    
+                    if friend:
+                        # Get all transactions including settled ones
+                        transactions = session.exec(
+                            select(PeerTransaction).where(
+                                PeerTransaction.user_id == db_user.id,
+                                PeerTransaction.friend_id == friend.id
+                            ).order_by(PeerTransaction.transaction_date.desc())
+                        ).all()
+                        
+                        if transactions:
+                            text = f"📊 <b>Balance History with {friend.friend_name}</b>\n\n"
+                            
+                            running_balance = Decimal(0)
+                            for txn in reversed(transactions[-10:]):  # Last 10 in chronological order
+                                if txn.transaction_type == "lend":
+                                    running_balance += txn.amount
+                                    text += f"📈 +₹{txn.amount} (lent) - Balance: ₹{running_balance}\n"
+                                else:
+                                    running_balance -= txn.amount
+                                    text += f"📉 -₹{txn.amount} (borrowed) - Balance: ₹{running_balance}\n"
+                                text += f"   {txn.transaction_date.strftime('%d %b %Y')}\n\n"
+                            
+                            if running_balance > 0:
+                                text += f"\n💵 Current: <b>{friend.friend_name} owes you ₹{running_balance}</b>"
+                            elif running_balance < 0:
+                                text += f"\n💵 Current: <b>You owe {friend.friend_name} ₹{abs(running_balance)}</b>"
+                            else:
+                                text += f"\n✅ <b>All settled!</b>"
+                        else:
+                            text = f"📊 <b>Balance History with {friend.friend_name}</b>\n\n"
+                            text += "No transactions yet."
+                        
+                        keyboard = [[
+                            InlineKeyboardButton("🔙 Back", callback_data="menu_friends")
+                        ]]
+                        
+                        await query.edit_message_text(
+                            text,
+                            parse_mode="HTML",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
+                        )
 
-    elif data.startswith("recurring_"):
-        # Recurring payment management handlers
+    elif data.startswith("recurring_") or data == "menu_subscriptions":
+        # Subscription management handlers
+        if data == "menu_subscriptions":
+            data = "menu_recurring"  # Normalize to internal naming
+            
         from app.models.recurring_payment import RecurringPayment
 
         parts = data.split("_", 2)
@@ -1215,10 +1610,18 @@ async def button_callback(update, context):
                 reply_markup=InlineKeyboardMarkup(keyboard),
             )
         elif action == "edit" and recurring_id:
+            keyboard = [
+                [
+                    InlineKeyboardButton(
+                        "🔙 Back", callback_data=f"recurring_back_{recurring_id}"
+                    )
+                ]
+            ]
             await query.edit_message_text(
                 "✏️ <b>Edit Subscription</b>\n\n"
                 "Subscription editing feature coming soon!",
                 parse_mode="HTML",
+                reply_markup=InlineKeyboardMarkup(keyboard),
             )
         elif action == "pause" and recurring_id:
             user = update.effective_user
@@ -1236,10 +1639,14 @@ async def button_callback(update, context):
                         sub.status = "paused"
                         session.add(sub)
                         session.commit()
+                        keyboard = [[
+                            InlineKeyboardButton("🔙 Back to Subscriptions", callback_data="menu_recurring")
+                        ]]
                         await query.edit_message_text(
                             f"⏸️ <b>Subscription Paused</b>\n\n"
                             f"{sub.service_name} has been paused.",
                             parse_mode="HTML",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
                         )
         elif action == "resume" and recurring_id:
             user = update.effective_user
@@ -1257,27 +1664,290 @@ async def button_callback(update, context):
                         sub.status = "active"
                         session.add(sub)
                         session.commit()
+                        keyboard = [[
+                            InlineKeyboardButton("🔙 Back to Subscriptions", callback_data="menu_recurring")
+                        ]]
                         await query.edit_message_text(
                             f"▶️ <b>Subscription Resumed</b>\n\n"
                             f"{sub.service_name} has been resumed.",
                             parse_mode="HTML",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
                         )
         elif action == "changecard" and recurring_id:
-            await query.edit_message_text(
-                "💳 <b>Change Card</b>\n\n" "Card change feature coming soon!",
-                parse_mode="HTML",
-            )
+            # Show card selection for changing payment method
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    from app.models.credit_card import CreditCard
+                    from app.telegram.keyboards import get_card_selection_keyboard
+
+                    cards = session.exec(
+                        select(CreditCard).where(
+                            CreditCard.user_id == db_user.id,
+                            CreditCard.is_active == True,
+                        )
+                    ).all()
+
+                    # Store recurring_id in context to avoid callback_data length limit
+                    context.user_data["changing_card_for_recurring"] = recurring_id
+
+                    keyboard = get_card_selection_keyboard(cards, recurring_id)
+
+                    await query.edit_message_text(
+                        "💳 <b>Change Payment Method</b>\n\n" "Select a card:",
+                        reply_markup=keyboard,
+                        parse_mode="HTML",
+                    )
+        elif action == "setcard":
+            # Update the card for subscription
+            from app.models.credit_card import CreditCard
+
+            # Get card_id from callback_data (format: recurring_setcard_{card_id} or recurring_setcard_none)
+            parts = data.split("_")
+            card_id = parts[2] if len(parts) > 2 else None
+
+            # Get recurring_id from context
+            recurring_id = context.user_data.get("changing_card_for_recurring")
+
+            if recurring_id:
+                user = update.effective_user
+                with Session(engine) as session:
+                    db_user = session.exec(
+                        select(User).where(User.telegram_id == user.id)
+                    ).first()
+                    if db_user:
+                        sub = session.exec(
+                            select(RecurringPayment).where(
+                                RecurringPayment.id == uuid.UUID(recurring_id),
+                                RecurringPayment.user_id == db_user.id,
+                            )
+                        ).first()
+
+                        if sub:
+                            if card_id == "none":
+                                # Set to no card (other payment method)
+                                sub.credit_card_id = None
+                                sub.updated_at = datetime.utcnow()
+                                session.add(sub)
+                                session.commit()
+
+                                # Clear context
+                                context.user_data.pop(
+                                    "changing_card_for_recurring", None
+                                )
+                                keyboard = [
+                                    [
+                                        InlineKeyboardButton(
+                                            "🔙 Back",
+                                            callback_data=f"recurring_back_{recurring_id}",
+                                        )
+                                    ]
+                                ]
+
+                                await query.edit_message_text(
+                                    f"✅ <b>Payment Method Updated</b>\n\n"
+                                    f"{sub.service_name} set to other payment method (no card).",
+                                    parse_mode="HTML",
+                                    reply_markup=InlineKeyboardMarkup(keyboard),
+                                )
+                            elif card_id:
+                                card = session.get(CreditCard, uuid.UUID(card_id))
+
+                                if card:
+                                    sub.credit_card_id = card.id
+                                    sub.updated_at = datetime.utcnow()
+                                    session.add(sub)
+                                    session.commit()
+
+                                    # Clear context
+                                    context.user_data.pop(
+                                        "changing_card_for_recurring", None
+                                    )
+                                    
+                                    keyboard = [
+                                        [
+                                            InlineKeyboardButton(
+                                                "🔙 Back", callback_data=f"recurring_back_{recurring_id}"
+                                            )
+                                        ]
+                                    ]
+
+                                    await query.edit_message_text(
+                                        f"✅ <b>Card Updated</b>\n\n"
+                                        f"{sub.service_name} payment method changed to:\n"
+                                        f"💳 {card.card_name} (••{card.last_4_digits})",
+                                        parse_mode="HTML",
+                                        reply_markup=InlineKeyboardMarkup(keyboard),
+                                    )
         elif action == "history" and recurring_id:
-            await query.edit_message_text(
-                "📜 <b>Payment History</b>\n\n" "Payment history feature coming soon!",
-                parse_mode="HTML",
-            )
+            # Show payment history
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    from app.models.recurring_payment import RecurringPaymentHistory
+
+                    sub = session.exec(
+                        select(RecurringPayment).where(
+                            RecurringPayment.id == uuid.UUID(recurring_id),
+                            RecurringPayment.user_id == db_user.id,
+                        )
+                    ).first()
+
+                    if sub:
+                        history_records = session.exec(
+                            select(RecurringPaymentHistory)
+                            .where(
+                                RecurringPaymentHistory.recurring_payment_id == sub.id
+                            )
+                            .order_by(RecurringPaymentHistory.expected_date.desc())
+                        ).all()
+
+                        if history_records:
+                            text = f"📜 <b>{sub.service_name} - Payment History</b>\n\n"
+                            for record in history_records[:10]:  # Show last 10
+                                status_emoji = {
+                                    "charged": "✅",
+                                    "pending": "⏳",
+                                    "failed": "❌",
+                                    "skipped": "⏭️",
+                                }.get(record.status, "❓")
+
+                                text += f"{status_emoji} {record.expected_date.strftime('%d %b %Y')} - "
+                                if record.actual_amount:
+                                    text += f"₹{record.actual_amount}\n"
+                                else:
+                                    text += f"₹{record.expected_amount} (expected)\n"
+                        else:
+                            text = f"📜 <b>{sub.service_name} - Payment History</b>\n\n"
+                            text += "No payment history yet."
+
+                        keyboard = [
+                            [
+                                InlineKeyboardButton(
+                                    "🔙 Back",
+                                    callback_data=f"recurring_back_{recurring_id}",
+                                )
+                            ]
+                        ]
+
+                        await query.edit_message_text(
+                            text,
+                            reply_markup=InlineKeyboardMarkup(keyboard),
+                            parse_mode="HTML",
+                        )
         elif action == "delete" and recurring_id:
-            await query.edit_message_text(
-                "🗑️ <b>Delete Subscription</b>\n\n"
-                "Subscription deletion feature coming soon!",
-                parse_mode="HTML",
-            )
+            # Confirm deletion
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    sub = session.exec(
+                        select(RecurringPayment).where(
+                            RecurringPayment.id == uuid.UUID(recurring_id),
+                            RecurringPayment.user_id == db_user.id,
+                        )
+                    ).first()
+
+                    if sub:
+                        keyboard = [
+                            [
+                                InlineKeyboardButton(
+                                    "✅ Yes, Delete",
+                                    callback_data=f"recurring_confirmdelete_{recurring_id}",
+                                )
+                            ],
+                            [
+                                InlineKeyboardButton(
+                                    "❌ Cancel",
+                                    callback_data=f"recurring_back_{recurring_id}",
+                                )
+                            ],
+                        ]
+
+                        await query.edit_message_text(
+                            f"⚠️ <b>Delete Subscription</b>\n\n"
+                            f"Are you sure you want to delete <b>{sub.service_name}</b>?\n\n"
+                            f"This will permanently remove the subscription and its history.",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
+                            parse_mode="HTML",
+                        )
+        elif action == "confirmdelete" and recurring_id:
+            # Actually delete the subscription
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    sub = session.exec(
+                        select(RecurringPayment).where(
+                            RecurringPayment.id == uuid.UUID(recurring_id),
+                            RecurringPayment.user_id == db_user.id,
+                        )
+                    ).first()
+
+                    if sub:
+                        service_name = sub.service_name
+                        session.delete(sub)
+                        session.commit()
+
+                        keyboard = [[
+                            InlineKeyboardButton("🔙 Back to Subscriptions", callback_data="menu_recurring")
+                        ]]
+                        await query.edit_message_text(
+                            f"✅ <b>{service_name}</b> subscription has been deleted.",
+                            parse_mode="HTML",
+                            reply_markup=InlineKeyboardMarkup(keyboard),
+                        )
+        elif action == "back" and recurring_id:
+            # Go back to subscription details
+            user = update.effective_user
+            with Session(engine) as session:
+                db_user = session.exec(
+                    select(User).where(User.telegram_id == user.id)
+                ).first()
+                if db_user:
+                    sub = session.exec(
+                        select(RecurringPayment).where(
+                            RecurringPayment.id == uuid.UUID(recurring_id),
+                            RecurringPayment.user_id == db_user.id,
+                        )
+                    ).first()
+
+                    if sub:
+                        from app.telegram.keyboards import (
+                            get_recurring_management_keyboard,
+                        )
+
+                        status_emoji = "✅" if sub.status == "active" else "⏸️"
+                        sub_text = f"{status_emoji} <b>{sub.service_name}</b>\n"
+                        sub_text += f"   ₹{sub.amount:,.0f} / {sub.billing_frequency}\n"
+                        sub_text += f"   Next billing: {sub.next_billing_date.strftime('%d %b %Y')}\n"
+
+                        if sub.credit_card_id:
+                            from app.models.credit_card import CreditCard
+
+                            card = session.get(CreditCard, sub.credit_card_id)
+                            if card:
+                                sub_text += (
+                                    f"   💳 {card.card_name} *{card.last_4_digits}\n"
+                                )
+
+                        keyboard = get_recurring_management_keyboard(
+                            str(sub.id), sub.status == "active"
+                        )
+
+                        await query.edit_message_text(
+                            sub_text, parse_mode="HTML", reply_markup=keyboard
+                        )
 
     else:
         await query.edit_message_text("Unknown action")
@@ -1292,6 +1962,7 @@ def register_handlers(app: Application):
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("cancel", cancel_command))
     app.add_handler(CommandHandler("add", add_transaction_command))
+    app.add_handler(CommandHandler("addpast", addpast_command))
     app.add_handler(CommandHandler("transactions", transactions_command))
     app.add_handler(CommandHandler("categories", categories_command))
     app.add_handler(CommandHandler("cards", cards_command))
@@ -1337,9 +2008,11 @@ def register_handlers(app: Application):
 
     # Other split-related commands
     app.add_handler(CommandHandler("splits", splits_command))
+    app.add_handler(CommandHandler("splitpast", splitpast_command))
     app.add_handler(CommandHandler("settle", settle_command))
     app.add_handler(CommandHandler("settlewith", settlewith_command))
     app.add_handler(CommandHandler("friendpaid", friendpaid_command))
+    app.add_handler(CommandHandler("friendpaidpast", friendpaidpast_command))
     app.add_handler(CommandHandler("recordsettlement", recordsettlement_command))
     app.add_handler(CommandHandler("markassettled", markassettled_command))
 

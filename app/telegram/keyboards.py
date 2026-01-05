@@ -6,7 +6,9 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from typing import List
 
 
-def get_category_keyboard() -> InlineKeyboardMarkup:
+def get_category_keyboard(
+    show_back: bool = False, back_data: str = "menu_back"
+) -> InlineKeyboardMarkup:
     """
     Get category selection keyboard
     """
@@ -33,6 +35,8 @@ def get_category_keyboard() -> InlineKeyboardMarkup:
         ],
         [InlineKeyboardButton("📦 Other", callback_data="cat_other")],
     ]
+    if show_back:
+        keyboard.append([InlineKeyboardButton("🔙 Back", callback_data=back_data)])
     return InlineKeyboardMarkup(keyboard)
 
 
@@ -86,6 +90,7 @@ def get_settlement_keyboard(split_id: str) -> InlineKeyboardMarkup:
                 "❌ Cancel Split", callback_data=f"cancel_split_{split_id}"
             )
         ],
+        [InlineKeyboardButton("🔙 Back", callback_data="split_back")],
     ]
     return InlineKeyboardMarkup(keyboard)
 
@@ -132,6 +137,7 @@ def get_settings_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton("🗂️ Categories", callback_data="settings_categories"),
         ],
         [InlineKeyboardButton("📊 Export Data", callback_data="settings_export")],
+        [InlineKeyboardButton("🔙 Back to Menu", callback_data="menu_main")],
     ]
     return InlineKeyboardMarkup(keyboard)
 
@@ -186,6 +192,7 @@ def get_card_action_keyboard(card_id: str) -> InlineKeyboardMarkup:
             InlineKeyboardButton("✏️ Edit", callback_data=f"card_edit_{card_id}"),
         ],
         [InlineKeyboardButton("🗑️ Delete", callback_data=f"card_delete_{card_id}")],
+        [InlineKeyboardButton("🔙 Back", callback_data="menu_cards")],
     ]
     return InlineKeyboardMarkup(keyboard)
 
@@ -212,6 +219,7 @@ def get_friend_action_keyboard(friend_id: str) -> InlineKeyboardMarkup:
             ),
         ],
         [InlineKeyboardButton("🗑️ Remove", callback_data=f"friend_remove_{friend_id}")],
+        [InlineKeyboardButton("🔙 Back", callback_data="menu_friends")],
     ]
     return InlineKeyboardMarkup(keyboard)
 
@@ -312,6 +320,7 @@ def get_category_budget_keyboard(category_id: str) -> InlineKeyboardMarkup:
                 "🗑️ Remove Budget", callback_data=f"budget_remove_{category_id}"
             )
         ],
+        [InlineKeyboardButton("🔙 Back", callback_data="budget_back")],
     ]
     return InlineKeyboardMarkup(keyboard)
 
@@ -331,6 +340,7 @@ def get_stats_period_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton("📅 Year", callback_data="stats_period_365"),
             InlineKeyboardButton("📅 Custom", callback_data="stats_period_custom"),
         ],
+        [InlineKeyboardButton("🔙 Back", callback_data="menu_stats")],
     ]
     return InlineKeyboardMarkup(keyboard)
 
@@ -397,7 +407,7 @@ def get_recurring_management_keyboard(
     keyboard.append(
         [
             InlineKeyboardButton(
-                "💳 Change Card", callback_data=f"recurring_change_card_{recurring_id}"
+                "💳 Change Card", callback_data=f"recurring_changecard_{recurring_id}"
             ),
             InlineKeyboardButton(
                 "📝 History", callback_data=f"recurring_history_{recurring_id}"
@@ -410,6 +420,51 @@ def get_recurring_management_keyboard(
             InlineKeyboardButton(
                 "🗑️ Delete", callback_data=f"recurring_delete_{recurring_id}"
             ),
+        ]
+    )
+
+    return InlineKeyboardMarkup(keyboard)
+
+
+def get_card_selection_keyboard(
+    cards: list, recurring_id: str, include_no_card: bool = True
+) -> InlineKeyboardMarkup:
+    """
+    Card selection keyboard for recurring payment
+    cards: List of CreditCard objects
+    recurring_id: ID of the recurring payment
+    include_no_card: Whether to include 'No Card' option
+    """
+    keyboard = []
+
+    # Add card options
+    for card in cards:
+        keyboard.append(
+            [
+                InlineKeyboardButton(
+                    f"💳 {card.card_name} (••{card.last_4_digits})",
+                    callback_data=f"recurring_setcard_{card.id}",
+                )
+            ]
+        )
+
+    # Add 'No Card' option
+    if include_no_card:
+        keyboard.append(
+            [
+                InlineKeyboardButton(
+                    "💵 Other Payment Method (No Card)",
+                    callback_data="recurring_setcard_none",
+                )
+            ]
+        )
+
+    # Add back button
+    keyboard.append(
+        [
+            InlineKeyboardButton(
+                "🔙 Back", callback_data=f"recurring_back_{recurring_id}"
+            )
         ]
     )
 

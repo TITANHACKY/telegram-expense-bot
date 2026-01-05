@@ -1407,3 +1407,108 @@ async def handle_followup_message(update: Update, context: ContextTypes.DEFAULT_
         context.user_data.pop("awaiting_edit_date", None)
         context.user_data.pop("editing_transaction_id", None)
         context.user_data.pop("editing_field", None)
+    # Handle card editing flows
+    elif context.user_data.get("awaiting_card_name"):
+        # Edit card name
+        card_id = context.user_data.get("editing_card_id")
+
+        with Session(engine) as session:
+            from app.models.credit_card import CreditCard
+            import uuid
+
+            card = session.get(CreditCard, uuid.UUID(card_id))
+            if card:
+                old_name = card.card_name
+                card.card_name = message_text
+                card.updated_at = datetime.utcnow()
+                session.add(card)
+                session.commit()
+
+                await update.message.reply_text(
+                    f"✅ Card name updated!\n\n"
+                    f"Old: {old_name}\n"
+                    f"New: {message_text}"
+                )
+            else:
+                await update.message.reply_text("❌ Card not found.")
+
+        context.user_data.pop("awaiting_card_name", None)
+        context.user_data.pop("editing_card_id", None)
+        context.user_data.pop("editing_card_field", None)
+
+    elif context.user_data.get("awaiting_card_limit"):
+        # Edit card monthly limit
+        card_id = context.user_data.get("editing_card_id")
+
+        try:
+            new_limit = Decimal(message_text.replace(",", ""))
+
+            with Session(engine) as session:
+                from app.models.credit_card import CreditCard
+                import uuid
+
+                card = session.get(CreditCard, uuid.UUID(card_id))
+                if card:
+                    old_limit = card.monthly_limit
+                    card.monthly_limit = new_limit
+                    card.updated_at = datetime.utcnow()
+                    session.add(card)
+                    session.commit()
+
+                    await update.message.reply_text(
+                        f"✅ Monthly limit updated!\n\n"
+                        f"Old: ₹{old_limit:,.0f if old_limit else 0}\n"
+                        f"New: ₹{new_limit:,.0f}"
+                    )
+                else:
+                    await update.message.reply_text("❌ Card not found.")
+        except ValueError:
+            await update.message.reply_text(
+                "❌ Invalid amount. Please enter a valid number."
+            )
+            return
+
+        context.user_data.pop("awaiting_card_limit", None)
+        context.user_data.pop("editing_card_id", None)
+        context.user_data.pop("editing_card_field", None)
+
+    elif context.user_data.get("awaiting_card_billing"):
+        # Edit card billing day
+        card_id = context.user_data.get("editing_card_id")
+
+        try:
+            billing_day = int(message_text)
+            if billing_day < 1 or billing_day > 31:
+                await update.message.reply_text(
+                    "❌ Billing day must be between 1 and 31."
+                )
+                return
+
+            with Session(engine) as session:
+                from app.models.credit_card import CreditCard
+                import uuid
+
+                card = session.get(CreditCard, uuid.UUID(card_id))
+                if card:
+                    old_day = card.billing_day
+                    card.billing_day = billing_day
+                    card.updated_at = datetime.utcnow()
+                    session.add(card)
+                    session.commit()
+
+                    await update.message.reply_text(
+                        f"✅ Billing day updated!\n\n"
+                        f"Old: {old_day if old_day else 'Not set'}\n"
+                        f"New: {billing_day}"
+                    )
+                else:
+                    await update.message.reply_text("❌ Card not found.")
+        except ValueError:
+            await update.message.reply_text(
+                "❌ Invalid day. Please enter a number between 1 and 31."
+            )
+            return
+
+        context.user_data.pop("awaiting_card_billing", None)
+        context.user_data.pop("editing_card_id", None)
+        context.user_data.pop("editing_card_field", None)

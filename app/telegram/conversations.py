@@ -475,16 +475,21 @@ async def split_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
 split_conversation = ConversationHandler(
     entry_points=[CommandHandler("split", split_start)],
     states={
-        SPLIT_AMOUNT: [MessageHandler(filters.TEXT & ~filters.COMMAND, split_amount)],
+        SPLIT_AMOUNT: [
+            MessageHandler(filters.TEXT & ~filters.COMMAND, split_amount),
+            CommandHandler("cancel", split_cancel),
+        ],
         SPLIT_METHOD: [CallbackQueryHandler(split_method, pattern="^split_")],
         SPLIT_FRIENDS: [
             CallbackQueryHandler(split_friends, pattern="^(friend_|split_)")
         ],
         SPLIT_CUSTOM_AMOUNTS: [
-            MessageHandler(filters.TEXT & ~filters.COMMAND, split_custom_amounts)
+            MessageHandler(filters.TEXT & ~filters.COMMAND, split_custom_amounts),
+            CommandHandler("cancel", split_cancel),
         ],
         SPLIT_DESCRIPTION: [
-            MessageHandler(filters.TEXT & ~filters.COMMAND, split_description)
+            MessageHandler(filters.TEXT & ~filters.COMMAND, split_description),
+            CommandHandler("cancel", split_cancel),
         ],
     },
     fallbacks=[
@@ -794,16 +799,19 @@ recurring_conversation = ConversationHandler(
     entry_points=[CommandHandler("addrecurring", recurring_start)],
     states={
         RECURRING_NAME: [
-            MessageHandler(filters.TEXT & ~filters.COMMAND, recurring_name)
+            MessageHandler(filters.TEXT & ~filters.COMMAND, recurring_name),
+            CommandHandler("cancel", recurring_cancel),
         ],
         RECURRING_AMOUNT: [
-            MessageHandler(filters.TEXT & ~filters.COMMAND, recurring_amount)
+            MessageHandler(filters.TEXT & ~filters.COMMAND, recurring_amount),
+            CommandHandler("cancel", recurring_cancel),
         ],
         RECURRING_FREQUENCY: [
-            CallbackQueryHandler(recurring_frequency, pattern="^recurring_")
+            CallbackQueryHandler(recurring_frequency, pattern="^recurring_"),
         ],
         RECURRING_BILLING_DAY: [
-            MessageHandler(filters.TEXT & ~filters.COMMAND, recurring_billing_day)
+            MessageHandler(filters.TEXT & ~filters.COMMAND, recurring_billing_day),
+            CommandHandler("cancel", recurring_cancel),
         ],
         RECURRING_CARD: [CallbackQueryHandler(recurring_card, pattern="^recurring_")],
     },

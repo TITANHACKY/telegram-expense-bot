@@ -52,7 +52,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "I'm your personal expense management assistant.\n\n"
                 "Here's what I can help you with:\n"
                 "💰 Track expenses and income\n"
-                "💳 Manage multiple credit cards\n"
+                "💳 Manage multiple cards\n"
                 "👥 Split expenses with friends\n"
                 "📊 Analyze spending patterns\n"
                 "🔔 Get subscription reminders\n\n"
@@ -80,16 +80,13 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 <b>💰 Transactions:</b>
 /add &lt;amount&gt; &lt;merchant&gt; - Add manual transaction
+/addpast &lt;date&gt; &lt;amount&gt; &lt;merchant&gt; &lt;desc&gt; - Add past transaction
 /transactions [days] - View transactions (filter by days)
 /categories - View spending categories
 /search &lt;query&gt; - Search transactions by merchant/amount
 
-<b>🍽️ Quick Meal Tracking:</b>
-/mealadd [count] - Add meals from local vendor (₹50 each)
-/mealstats [days] - View meal spending statistics
-
-<b>💳 Credit Cards:</b>
-/cards - View your credit cards
+<b>💳 Cards:</b>
+/cards - View your cards
 /addcard &lt;name&gt; &lt;issuer&gt; &lt;digits&gt; - Add new card
 /cardusage - View card utilization & limits
 
@@ -120,7 +117,9 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 /split - Create split (interactive guide)
 /split &lt;amt&gt; &lt;friend1&gt; &lt;friend2&gt; ... &lt;desc&gt; - Quick equal split
 /split &lt;amt&gt; me:&lt;x&gt; &lt;friend&gt;:&lt;y&gt; ... &lt;desc&gt; - Quick custom split
+/splitpast &lt;date&gt; &lt;amt&gt; &lt;friends&gt; &lt;desc&gt; - Past date split
 /friendpaid &lt;amount&gt; &lt;friend&gt; &lt;desc&gt; - Friend paid for you
+/friendpaidpast &lt;date&gt; &lt;amt&gt; &lt;friend&gt; &lt;desc&gt; - Past friend payment
 /splits - View all active splits with net balances
 /settle &lt;split_id&gt; - Mark a split as settled
 /settlewith &lt;friend&gt; - Settle all splits with friend
@@ -449,7 +448,7 @@ async def transactions_command(update: Update, context: ContextTypes.DEFAULT_TYP
 
 async def cards_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
-    /cards command - View credit cards with interactive management buttons
+    /cards command - View cards with interactive management buttons
     """
     from app.telegram.keyboards import get_card_action_keyboard
 
@@ -475,13 +474,13 @@ async def cards_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 [InlineKeyboardButton("➕ Add New Card", callback_data="card_add_new")]
             ]
             await update.message.reply_text(
-                "💳 No credit cards found.\n\n"
+                "💳 No cards found.\n\n"
                 "Add your first card using the button below:",
                 reply_markup=InlineKeyboardMarkup(keyboard),
             )
             return
 
-        text = "💳 <b>Your Credit Cards:</b>\n\n"
+        text = "💳 <b>Your Cards:</b>\n\n"
 
         for i, card in enumerate(cards, 1):
             text += f"<b>{i}. {card.card_name}</b> ({card.card_issuer})\n"
@@ -1137,7 +1136,7 @@ async def categories_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 async def addcard_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
-    /addcard command - Add a new credit card
+    /addcard command - Add a new card
     Usage: /addcard <card_name> <issuer> <last_4_digits>
     """
     if len(context.args) < 3:
@@ -2801,7 +2800,7 @@ async def budgetstatus_command(update: Update, context: ContextTypes.DEFAULT_TYP
 
 async def cardusage_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
-    /cardusage command - Show credit card utilization and limits
+    /cardusage command - Show card utilization and limits
     """
     user = update.effective_user
 
@@ -2821,7 +2820,7 @@ async def cardusage_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         if not cards:
             await update.message.reply_text(
-                "💳 No credit cards found.\n\n"
+                "💳 No cards found.\n\n"
                 "Use <code>/addcard</code> to add a card.",
                 parse_mode="HTML",
             )
@@ -2876,3 +2875,389 @@ async def cardusage_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 result_text += f"Spent: ₹{spent:,.2f}\n" "No limit set\n\n"
 
         await update.message.reply_text(result_text, parse_mode="HTML")
+
+
+async def addpast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """
+    /addpast command - Add transaction with past date
+    Usage: /addpast <date> <amount> <merchant> <description>
+    Date format: YYYY-MM-DD or DD-MM-YYYY or DD/MM/YYYY
+    """
+    if len(context.args) < 4:
+        await update.message.reply_text(
+            "❌ <b>Usage:</b> /addpast &lt;date&gt; &lt;amount&gt; &lt;merchant&gt; &lt;description&gt;\n\n"
+            "<b>Examples:</b>\n"
+            "/addpast 2025-12-31 50000 Company Salary\n"
+            "/addpast 01-01-2026 500 Starbucks Coffee\n"
+            "/addpast 03/01/2026 2000 BigBasket Groceries\n\n"
+            "<b>Supported date formats:</b>\n"
+            "• YYYY-MM-DD (2026-01-05)\n"
+            "• DD-MM-YYYY (05-01-2026)\n"
+            "• DD/MM/YYYY (05/01/2026)",
+            parse_mode="HTML",
+        )
+        return
+
+    date_str = context.args[0]
+    
+    # Parse date from various formats
+    transaction_date = None
+    for fmt in ["%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%Y/%m/%d"]:
+        try:
+            transaction_date = datetime.strptime(date_str, fmt)
+            break
+        except ValueError:
+            continue
+    
+    if not transaction_date:
+        await update.message.reply_text(
+            f"❌ Invalid date format: {date_str}\n\n"
+            "Please use one of these formats:\n"
+            "• YYYY-MM-DD (2026-01-05)\n"
+            "• DD-MM-YYYY (05-01-2026)\n"
+            "• DD/MM/YYYY (05/01/2026)"
+        )
+        return
+
+    try:
+        amount = Decimal(context.args[1])
+        merchant = context.args[2]
+        description = " ".join(context.args[3:])
+    except:
+        await update.message.reply_text("❌ Invalid amount format.")
+        return
+
+    user = update.effective_user
+
+    # Store transaction data in context for category selection
+    context.user_data["pending_past_transaction"] = {
+        "amount": float(amount),
+        "merchant": merchant,
+        "description": description,
+        "transaction_date": transaction_date,
+    }
+
+    # Show category selection
+    keyboard = get_category_keyboard()
+    await update.message.reply_text(
+        f"📅 <b>Adding Past Transaction</b>\n\n"
+        f"Date: {transaction_date.strftime('%d %b %Y')}\n"
+        f"Amount: ₹{amount}\n"
+        f"Merchant: {merchant}\n"
+        f"Description: {description}\n\n"
+        "Select a category:",
+        reply_markup=keyboard,
+        parse_mode="HTML",
+    )
+
+
+async def splitpast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """
+    /splitpast command - Create expense split with past date
+    Usage: /splitpast <date> <total> <friend1> <friend2> ... <description>
+    Or: /splitpast <date> <total> me:<amount> <friend1>:<amount> ... <description>
+    """
+    if len(context.args) < 4:
+        await update.message.reply_text(
+            "❌ <b>Usage:</b>\n\n"
+            "<b>Equal split:</b>\n"
+            "/splitpast 2026-01-03 600 John Alice Dinner\n\n"
+            "<b>Custom split:</b>\n"
+            "/splitpast 03-01-2026 70 me:10 John:20 Alice:20 Bob:20 Lunch\n\n"
+            "<b>Date formats:</b>\n"
+            "• YYYY-MM-DD (2026-01-05)\n"
+            "• DD-MM-YYYY (05-01-2026)\n"
+            "• DD/MM/YYYY (05/01/2026)",
+            parse_mode="HTML",
+        )
+        return
+
+    date_str = context.args[0]
+    
+    # Parse date
+    transaction_date = None
+    for fmt in ["%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%Y/%m/%d"]:
+        try:
+            transaction_date = datetime.strptime(date_str, fmt)
+            break
+        except ValueError:
+            continue
+    
+    if not transaction_date:
+        await update.message.reply_text(
+            f"❌ Invalid date format: {date_str}\n\n"
+            "Please use: YYYY-MM-DD, DD-MM-YYYY, or DD/MM/YYYY"
+        )
+        return
+
+    try:
+        total_amount = Decimal(context.args[1])
+
+        # Check if this is custom split (contains ':')
+        is_custom_split = any(":" in arg for arg in context.args[2:-1])
+
+        if is_custom_split:
+            # Custom split with amounts
+            description = context.args[-1]
+            split_args = context.args[2:-1]
+
+            participants_data = []
+            user_share = None
+
+            for arg in split_args:
+                if ":" not in arg:
+                    await update.message.reply_text(
+                        "❌ Invalid format. Use name:amount for custom splits.\n"
+                        "Example: /splitpast 2026-01-03 70 me:10 John:20 Alice:40 Lunch"
+                    )
+                    return
+
+                name, amount_str = arg.split(":", 1)
+                try:
+                    share_amount = Decimal(amount_str)
+                except:
+                    await update.message.reply_text(
+                        f"❌ Invalid amount for {name}: {amount_str}"
+                    )
+                    return
+
+                if name.lower() == "me":
+                    user_share = share_amount
+                else:
+                    participants_data.append((name, share_amount))
+
+            # Verify total matches
+            calculated_total = (user_share or Decimal(0)) + sum(
+                amt for _, amt in participants_data
+            )
+            if abs(calculated_total - total_amount) > Decimal("0.01"):
+                await update.message.reply_text(
+                    f"❌ Split amounts (₹{calculated_total}) don't match total (₹{total_amount})"
+                )
+                return
+
+            split_method = "unequal"
+
+        else:
+            # Equal split
+            friend_names = context.args[2:-1]
+            description = context.args[-1]
+
+            if not friend_names:
+                await update.message.reply_text(
+                    "❌ Please specify at least one friend to split with."
+                )
+                return
+
+            # Calculate equal shares
+            total_people = len(friend_names) + 1
+            share_amount = total_amount / total_people
+
+            user_share = share_amount
+            participants_data = [(name, share_amount) for name in friend_names]
+            split_method = "equal"
+
+    except Exception as e:
+        await update.message.reply_text(f"❌ Invalid input: {str(e)}")
+        return
+
+    user = update.effective_user
+
+    with Session(engine) as session:
+        db_user = session.exec(select(User).where(User.telegram_id == user.id)).first()
+
+        if not db_user:
+            await update.message.reply_text(
+                "❌ User not found. Please use /start first."
+            )
+            return
+
+        # Create expense split with past date
+        split = ExpenseSplit(
+            user_id=db_user.id,
+            total_amount=total_amount,
+            description=description,
+            split_method=split_method,
+            paid_by_user=True,
+            created_at=transaction_date,  # Set past date
+        )
+        session.add(split)
+        session.flush()
+
+        # Add user as participant
+        user_participant = SplitParticipant(
+            expense_split_id=split.id,
+            participant_type="self",
+            participant_id=db_user.id,
+            participant_name=db_user.first_name or "You",
+            share_amount=user_share,
+            paid_amount=total_amount,
+            status="settled" if user_share == 0 else "pending",
+        )
+        session.add(user_participant)
+
+        # Add other participants
+        for friend_name, share_amt in participants_data:
+            # Try to find friend
+            friend = session.exec(
+                select(Friend).where(
+                    Friend.user_id == db_user.id,
+                    Friend.friend_name.ilike(f"%{friend_name}%"),
+                )
+            ).first()
+
+            if friend:
+                participant = SplitParticipant(
+                    expense_split_id=split.id,
+                    participant_type="friend",
+                    participant_id=friend.id,
+                    participant_name=friend.friend_name,
+                    share_amount=share_amt,
+                    paid_amount=Decimal(0),
+                    status="pending",
+                )
+            else:
+                # Create as unknown friend
+                participant = SplitParticipant(
+                    expense_split_id=split.id,
+                    participant_type="unknown",
+                    participant_name=friend_name,
+                    share_amount=share_amt,
+                    paid_amount=Decimal(0),
+                    status="pending",
+                )
+
+            session.add(participant)
+
+        session.commit()
+
+        await update.message.reply_text(
+            f"✅ <b>Past Split Created!</b>\n\n"
+            f"📅 Date: {transaction_date.strftime('%d %b %Y')}\n"
+            f"💰 Total: ₹{total_amount}\n"
+            f"📝 {description}\n"
+            f"👤 Your share: ₹{user_share}\n\n"
+            f"Split with:\n" + "\n".join([
+                f"• {name}: ₹{amt}" for name, amt in participants_data
+            ]),
+            parse_mode="HTML",
+        )
+
+
+async def friendpaidpast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """
+    /friendpaidpast command - Record when a friend paid for you in the past
+    Usage: /friendpaidpast <date> <amount> <friend_name> <description>
+    """
+    if len(context.args) < 4:
+        await update.message.reply_text(
+            "❌ <b>Usage:</b> /friendpaidpast &lt;date&gt; &lt;amount&gt; &lt;friend_name&gt; &lt;description&gt;\n\n"
+            "<b>Examples:</b>\n"
+            "/friendpaidpast 2026-01-03 150 John Coffee\n"
+            "/friendpaidpast 03-01-2026 500 Alice Lunch\n\n"
+            "<b>Date formats:</b>\n"
+            "• YYYY-MM-DD (2026-01-05)\n"
+            "• DD-MM-YYYY (05-01-2026)\n"
+            "• DD/MM/YYYY (05/01/2026)",
+            parse_mode="HTML",
+        )
+        return
+
+    date_str = context.args[0]
+    
+    # Parse date
+    transaction_date = None
+    for fmt in ["%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%Y/%m/%d"]:
+        try:
+            transaction_date = datetime.strptime(date_str, fmt)
+            break
+        except ValueError:
+            continue
+    
+    if not transaction_date:
+        await update.message.reply_text(
+            f"❌ Invalid date format: {date_str}\n\n"
+            "Please use: YYYY-MM-DD, DD-MM-YYYY, or DD/MM/YYYY"
+        )
+        return
+
+    try:
+        amount = Decimal(context.args[1])
+        friend_name = context.args[2]
+        description = " ".join(context.args[3:])
+    except:
+        await update.message.reply_text("❌ Invalid amount.")
+        return
+
+    user = update.effective_user
+
+    with Session(engine) as session:
+        db_user = session.exec(select(User).where(User.telegram_id == user.id)).first()
+
+        if not db_user:
+            await update.message.reply_text(
+                "❌ User not found. Please use /start first."
+            )
+            return
+
+        # Find friend
+        friend = session.exec(
+            select(Friend).where(
+                Friend.user_id == db_user.id,
+                Friend.friend_name.ilike(f"%{friend_name}%"),
+            )
+        ).first()
+
+        if not friend:
+            await update.message.reply_text(
+                f"❌ Friend '{friend_name}' not found. Use /addfriend to add them first."
+            )
+            return
+
+        # Create expense split where friend paid with past date
+        split = ExpenseSplit(
+            user_id=db_user.id,
+            total_amount=amount,
+            description=f"{description} (paid by {friend.friend_name})",
+            split_method="unequal",
+            paid_by_user=False,
+            created_at=transaction_date,  # Set past date
+        )
+        session.add(split)
+        session.flush()
+
+        # Add user as participant who owes the full amount
+        user_participant = SplitParticipant(
+            expense_split_id=split.id,
+            participant_type="self",
+            participant_id=db_user.id,
+            participant_name=db_user.first_name or "You",
+            share_amount=amount,
+            paid_amount=Decimal(0),
+            status="pending",
+        )
+        session.add(user_participant)
+
+        # Add friend as participant who paid
+        friend_participant = SplitParticipant(
+            expense_split_id=split.id,
+            participant_type="friend",
+            participant_id=friend.id,
+            participant_name=friend.friend_name,
+            share_amount=Decimal(0),
+            paid_amount=amount,
+            status="pending",
+        )
+        session.add(friend_participant)
+
+        session.commit()
+
+        await update.message.reply_text(
+            f"✅ <b>Recorded!</b>\n\n"
+            f"📅 Date: {transaction_date.strftime('%d %b %Y')}\n"
+            f"💰 Amount: ₹{amount}\n"
+            f"📝 {description}\n"
+            f"👤 Paid by: {friend.friend_name}\n\n"
+            f"💡 You owe ₹{amount} to {friend.friend_name}",
+            parse_mode="HTML",
+        )

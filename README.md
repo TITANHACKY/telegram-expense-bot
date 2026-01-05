@@ -6,9 +6,9 @@ A comprehensive personal expense management system with Telegram bot interface, 
 
 ### Core Financial Tracking
 - **📧 Email Integration**: Real-time transaction capture from bank emails using Gmail Push Notifications (PubSub)
-- **💳 Multi-Card Management**: Track multiple credit/debit cards with consolidated view
+- **💳 Card Management**: Track multiple credit/debit cards with consolidated view
 - **💰 Manual Entry**: Add transactions manually with category selection
-- **🔄 Recurring Payments**: Automatic subscription tracking (Netflix, YouTube Premium, etc.) with reminders
+- **🔄 Subscriptions**: Automatic subscription tracking (Netflix, YouTube Premium, etc.) with reminders
 
 ### Social Features
 - **👥 Peer-to-Peer Tracking**: 
@@ -28,14 +28,13 @@ A comprehensive personal expense management system with Telegram bot interface, 
 ### ✨ New Features (Recently Added)
 
 - **💸 Loan Management**: Track personal loans (taken/given) with interactive conversation flow
-- **💳 EMI Tracking**: Credit card EMI management with installment tracking and schedules
+- **💳 EMI Tracking**: Card EMI management with installment tracking and schedules
 - **🔄 Self Transfers**: Track money movement between your own accounts (excluded from spending)
 - **👛 Wallet Integration**: Digital wallet management (PayTM, PhonePe, GPay) with transaction history
 - **📝 Description Search**: Search transactions by merchant name OR description field
 - **🎯 Interactive UI**: All features built with button-based conversation flows from day one
 
 ### Future Enhancements
-- **🍽️ Flexible Recurring**: Variable frequency payments (e.g., daily meals with skip option)
 - **📊 Enhanced Categories**: Deep-dive spending breakdown with sub-categories and trends
 - **📈 SIP Tracking**: Systematic Investment Plan monitoring (planned)
 - **📊 Stocks & Mutual Funds**: Investment portfolio tracking (planned)
@@ -151,8 +150,8 @@ Detailed setup instructions: See `docs/GMAIL_SETUP.md` (TODO)
 - `/categories` - Manage spending categories
 
 ### Card Management
-- `/cards` - List all credit cards
-- `/addcard` - Add a new credit card
+- `/cards` - List all cards
+- `/addcard` - Add a new card
 - `/addemail` - Connect email account for transaction monitoring
 
 ### Friends & Debts
@@ -164,11 +163,16 @@ Detailed setup instructions: See `docs/GMAIL_SETUP.md` (TODO)
 - `/balances` - View all outstanding balances
 
 ### Expense Splits
-- `/split <amount> <friend1> <friend2> ...` - Create expense split
+- `/split` - Create expense split (interactive)
+- `/split <amount> <friend1> <friend2> ...` - Quick equal split
+- `/splitpast <date> <amt> <friends> <desc>` - Create past date split
+- `/friendpaid <amount> <friend> <desc>` - Friend paid for you
+- `/friendpaidpast <date> <amt> <friend> <desc>` - Past friend payment
 - `/splits` - View active splits
-- `/settlesplit <split_id>` - Mark split as settled
+- `/settle <friend>` - Settle with friend
+- `/settlewith <friend>` - Settle all splits with friend
 
-### Recurring Payments
+### Subscriptions
 - `/recurring` - View all subscriptions
 - `/addrecurring` - Add new subscription (interactive)
 - `/pauserecurring <id>` - Pause a subscription
@@ -206,11 +210,11 @@ The application uses PostgreSQL with the following main tables:
 ### Core Tables
 - `users` - User profiles with Telegram integration
 - `email_accounts` - Connected email accounts (encrypted credentials)
-- `credit_cards` - Credit/debit card information with limits and rewards
+- `credit_cards` - Card information with limits and rewards
 - `transactions` - All financial transactions with categorization
 - `transaction_categories` - User-defined spending categories with budgets
 
-### Recurring Payments
+### Subscriptions
 - `recurring_payments` - Subscription tracking (Netflix, etc.)
 - `recurring_payment_history` - Payment history and reconciliation
 
@@ -388,7 +392,7 @@ For issues and questions:
 - [x] Friend-paid expense tracking
 - [x] Settlement recording and marking
 
-### ✅ Phase 3: Recurring Payments (COMPLETED)
+### ✅ Phase 3: Subscriptions (COMPLETED)
 - [x] Subscription tracking (Netflix, YouTube, etc.)
 - [x] Automated reminders before billing
 - [x] Interactive conversation-based subscription creation
@@ -438,7 +442,7 @@ For issues and questions:
 |-------|--------|------------|
 | Phase 1: Core MVP | ✅ Complete | 100% |
 | Phase 2: Social Features | ✅ Complete | 100% |
-| Phase 3: Recurring Payments | ✅ Complete | 100% |
+| Phase 3: Subscriptions | ✅ Complete | 100% |
 | Phase 4: Advanced Financial | ✅ Complete | 100% |
 | Phase 5: Analytics | ✅ Complete | 100% |
 | Phase 6: Email Integration | 🔄 In Progress | 30% |
