@@ -221,7 +221,8 @@ async def add_transaction_command(update: Update, context: ContextTypes.DEFAULT_
             "❌ Usage: /add <amount> <merchant> [description]\n"
             "Examples:\n"
             "• /add 500 Starbucks\n"
-            "• /add 500 Starbucks Coffee and snack"
+            "• /add 500 Starbucks Coffee and snack",
+            parse_mode="HTML",
         )
         return
 
@@ -335,6 +336,7 @@ async def transactions_command(update: Update, context: ContextTypes.DEFAULT_TYP
 
             all_transactions.append(
                 {
+                    "id": str(txn.id),
                     "date": txn.transaction_date,
                     "type": "regular",
                     "icon": "🔴" if txn.transaction_type == "debit" else "🟢",
@@ -368,6 +370,7 @@ async def transactions_command(update: Update, context: ContextTypes.DEFAULT_TYP
                 # User's expense is their share amount
                 all_transactions.append(
                     {
+                        "id": str(split.id),
                         "date": split.created_at,
                         "type": "split",
                         "icon": "🍕",
@@ -397,6 +400,7 @@ async def transactions_command(update: Update, context: ContextTypes.DEFAULT_TYP
             if peer_txn.transaction_type == "lend":
                 all_transactions.append(
                     {
+                        "id": str(peer_txn.id),
                         "date": peer_txn.transaction_date,
                         "type": "lend",
                         "icon": "📤",
@@ -410,6 +414,7 @@ async def transactions_command(update: Update, context: ContextTypes.DEFAULT_TYP
             else:  # borrow
                 all_transactions.append(
                     {
+                        "id": str(peer_txn.id),
                         "date": peer_txn.transaction_date,
                         "type": "borrow",
                         "icon": "📥",
@@ -445,8 +450,9 @@ async def transactions_command(update: Update, context: ContextTypes.DEFAULT_TYP
         for txn in all_transactions:
             text += f"{txn['icon']} <b>₹{txn['amount']}</b> - {txn['description']}\n"
             text += (
-                f"   📁 {txn['category']} | 📅 {txn['date'].strftime('%d %b %Y')}\n\n"
+                f"   📁 {txn['category']} | 📅 {txn['date'].strftime('%d %b %Y')}\n"
             )
+            text += f"   ID: <code>{txn['id']}</code>\n\n"
 
         text += "\n💡 Use /categories to see spending by category"
 
@@ -2575,7 +2581,8 @@ async def search_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
             result_text += (
                 f"{icon} <b>₹{txn.amount}</b> at {txn.merchant}\n"
-                f"   {txn.transaction_date.strftime('%d %b %Y')}{category}\n\n"
+                f"   {txn.transaction_date.strftime('%d %b %Y')}{category}\n"
+                f"   ID: <code>{txn.id}</code>\n\n"
             )
 
         await update.message.reply_text(result_text, parse_mode="HTML")
