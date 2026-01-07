@@ -469,3 +469,112 @@ def get_card_selection_keyboard(
     )
 
     return InlineKeyboardMarkup(keyboard)
+
+
+def get_date_selection_keyboard() -> InlineKeyboardMarkup:
+    """
+    Get date selection keyboard (Today or Past Date)
+    """
+    keyboard = [
+        [
+            InlineKeyboardButton("📅 Today", callback_data="date_today"),
+            InlineKeyboardButton("📆 Past Date", callback_data="date_past"),
+        ],
+        [InlineKeyboardButton("❌ Cancel", callback_data="date_cancel")],
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+
+def get_calendar_keyboard(year: int, month: int) -> InlineKeyboardMarkup:
+    """
+    Generate a calendar keyboard for the given year and month
+    """
+    import calendar
+    from datetime import datetime
+
+    # Month names
+    month_names = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ]
+
+    keyboard = []
+
+    # Header row with month and year
+    keyboard.append(
+        [
+            InlineKeyboardButton(
+                f"📅 {month_names[month - 1]} {year}", callback_data="cal_ignore"
+            )
+        ]
+    )
+
+    # Navigation row
+    keyboard.append(
+        [
+            InlineKeyboardButton("◀️", callback_data=f"cal_prev_{year}_{month}"),
+            InlineKeyboardButton("Today", callback_data="cal_today"),
+            InlineKeyboardButton("▶️", callback_data=f"cal_next_{year}_{month}"),
+        ]
+    )
+
+    # Weekday headers
+    keyboard.append(
+        [
+            InlineKeyboardButton(day, callback_data="cal_ignore")
+            for day in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+        ]
+    )
+
+    # Calendar days
+    month_calendar = calendar.monthcalendar(year, month)
+    today = datetime.now()
+
+    for week in month_calendar:
+        row = []
+        for day in week:
+            if day == 0:
+                # Empty cell
+                row.append(InlineKeyboardButton(" ", callback_data="cal_ignore"))
+            else:
+                # Check if this is today
+                is_today = (
+                    day == today.day and month == today.month and year == today.year
+                )
+                # Check if date is in the future
+                date_obj = datetime(year, month, day)
+                is_future = date_obj > today
+
+                if is_future:
+                    # Future dates are disabled
+                    row.append(InlineKeyboardButton(" ", callback_data="cal_ignore"))
+                elif is_today:
+                    # Highlight today
+                    row.append(
+                        InlineKeyboardButton(
+                            f"•{day}•", callback_data=f"cal_day_{year}_{month}_{day}"
+                        )
+                    )
+                else:
+                    # Selectable past date
+                    row.append(
+                        InlineKeyboardButton(
+                            str(day), callback_data=f"cal_day_{year}_{month}_{day}"
+                        )
+                    )
+        keyboard.append(row)
+
+    # Cancel button
+    keyboard.append([InlineKeyboardButton("❌ Cancel", callback_data="cal_cancel")])
+
+    return InlineKeyboardMarkup(keyboard)

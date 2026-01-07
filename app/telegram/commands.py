@@ -79,7 +79,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     help_text = """📚 <b>Available Commands</b>
 
 <b>💰 Transactions:</b>
-/add &lt;amount&gt; &lt;merchant&gt; - Add manual transaction
+/add &lt;amount&gt; &lt;merchant&gt; [desc] - Add manual transaction
 /addpast &lt;date&gt; &lt;amount&gt; &lt;merchant&gt; &lt;desc&gt; - Add past transaction
 /transactions [days] - View transactions (filter by days)
 /categories - View spending categories
@@ -147,7 +147,8 @@ Just send an amount to get action buttons!
 • <code>500 for coffee</code> - Pre-fills description
 
 <b>Examples:</b>
-• Add expense: <code>/add 500 Starbucks</code>
+• Add expense: <code>/add 500 Starbucks</code> or <code>/add 500 Starbucks Coffee</code>
+• Add past: <code>/addpast 2026-01-03 500 Starbucks Coffee</code>
 • Quick split: <code>/split 600 John Alice Dinner</code>
 • Custom split: <code>/split 70 me:10 John:20 Alice:40 Lunch</code>
 • Interactive: <code>/split</code> (follow prompts)
@@ -213,22 +214,27 @@ async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def add_transaction_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
     /add command - Add manual transaction
-    Usage: /add 500 Starbucks
+    Usage: /add <amount> <merchant> [description]
     """
     if len(context.args) < 2:
         await update.message.reply_text(
-            "❌ Usage: /add <amount> <merchant>\n" "Example: /add 500 Starbucks"
+            "❌ Usage: /add <amount> <merchant> [description]\n"
+            "Examples:\n"
+            "• /add 500 Starbucks\n"
+            "• /add 500 Starbucks Coffee and snack"
         )
         return
 
     try:
         amount = float(context.args[0])
-        merchant = " ".join(context.args[1:])
+        merchant = context.args[1]
+        description = " ".join(context.args[2:]) if len(context.args) > 2 else merchant
 
         # Store transaction data in context for callback
         context.user_data["pending_transaction"] = {
             "amount": Decimal(str(amount)),
             "merchant": merchant,
+            "description": description,
             "transaction_date": datetime.utcnow(),
         }
 
@@ -250,7 +256,8 @@ async def add_transaction_command(update: Update, context: ContextTypes.DEFAULT_
                 await update.message.reply_text(
                     f"💰 Adding transaction:\n"
                     f"Amount: ₹{amount}\n"
-                    f"Merchant: {merchant}\n\n"
+                    f"Merchant: {merchant}\n"
+                    f"Description: {description}\n\n"
                     "Please select a category:",
                     reply_markup=keyboard,
                 )

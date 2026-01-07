@@ -169,10 +169,9 @@ async def handle_quick_action(update: Update, context: ContextTypes.DEFAULT_TYPE
     user = update.effective_user
 
     if action == "expense":
-        # Add expense - ask for category if no description
-        from app.telegram.keyboards import get_category_keyboard
+        # Add expense - ask for date first
+        from app.telegram.keyboards import get_date_selection_keyboard
         from app.models.user import User
-        from app.models.transaction import TransactionCategory
         from sqlmodel import Session, select
         from app.database import engine
 
@@ -182,21 +181,21 @@ async def handle_quick_action(update: Update, context: ContextTypes.DEFAULT_TYPE
             ).first()
 
             if db_user:
-                # Store transaction data
-                context.user_data["pending_transaction"] = {
+                # Store partial transaction data (date will be set after selection)
+                context.user_data["pending_quick_expense"] = {
                     "amount": amount,
                     "merchant": description or "Quick expense",
-                    "transaction_date": __import__("datetime").datetime.utcnow(),
+                    "transaction_type": "debit",
                 }
 
-                keyboard = get_category_keyboard()
+                keyboard = get_date_selection_keyboard()
 
                 desc_text = f"\nMerchant: {description}" if description else ""
 
                 await query.edit_message_text(
                     f"💸 <b>Add Expense</b>\n"
                     f"Amount: ₹{amount}{desc_text}\n\n"
-                    "Select a category:",
+                    "Select transaction date:",
                     parse_mode="HTML",
                     reply_markup=keyboard,
                 )
@@ -206,47 +205,41 @@ async def handle_quick_action(update: Update, context: ContextTypes.DEFAULT_TYPE
                 )
 
     elif action == "income":
-        # Add income - ask for source if no description
-        if not description:
-            await query.edit_message_text(
-                f"💰 <b>Add Income</b>\n"
-                f"Amount: ₹{amount}\n\n"
-                "What's the source of this income?\n"
-                "Example: Salary, Freelance, Gift"
-            )
-            context.user_data["awaiting_income_source"] = True
-        else:
-            # Create income transaction directly
-            from app.models.user import User
-            from app.models.transaction import Transaction
-            from app.services.transaction_service import TransactionService
-            from sqlmodel import Session, select
-            from app.database import engine
+        # Add income - ask for date first
+        from app.telegram.keyboards import get_date_selection_keyboard
+        from app.models.user import User
+        from sqlmodel import Session, select
+        from app.database import engine
 
-            with Session(engine) as session:
-                db_user = session.exec(
-                    select(User).where(User.telegram_id == user.id)
-                ).first()
+        with Session(engine) as session:
+            db_user = session.exec(
+                select(User).where(User.telegram_id == user.id)
+            ).first()
 
-                if db_user:
-                    transaction = TransactionService.create_transaction(
-                        session=session,
-                        user_id=db_user.id,
-                        amount=amount,
-                        merchant=description,
-                        transaction_type="credit",
-                        transaction_date=__import__("datetime").datetime.utcnow(),
-                        source="manual",
-                    )
+            if db_user:
+                # Store partial transaction data (date will be set after selection)
+                context.user_data["pending_quick_expense"] = {
+                    "amount": amount,
+                    "merchant": description or "Income",
+                    "description": description or "Income",
+                    "transaction_type": "credit",  # Mark as income
+                }
 
-                    await query.edit_message_text(
-                        f"✅ <b>Income Added!</b>\n\n"
-                        f"💰 Amount: ₹{amount}\n"
-                        f"📝 Source: {description}",
-                        parse_mode="HTML",
-                    )
-                else:
-                    await query.edit_message_text("❌ User not found.")
+                keyboard = get_date_selection_keyboard()
+
+                desc_text = f"\nSource: {description}" if description else ""
+
+                await query.edit_message_text(
+                    f"💰 <b>Add Income</b>\n"
+                    f"Amount: ₹{amount}{desc_text}\n\n"
+                    "Select transaction date:",
+                    parse_mode="HTML",
+                    reply_markup=keyboard,
+                )
+            else:
+                await query.edit_message_text(
+                    "❌ User not found. Please use /start first."
+                )
 
     elif action == "split":
         # Start split flow with pre-filled amount
@@ -744,41 +737,6 @@ async def handle_followup_message(update: Update, context: ContextTypes.DEFAULT_
         context.user_data.pop("split_quick_data", None)
         context.user_data.pop("quick_amount", None)
         context.user_data.pop("quick_description", None)
-
-    elif context.user_data.get("awaiting_income_source"):
-        # Complete income transaction
-        from app.models.user import User
-        from app.services.transaction_service import TransactionService
-        from sqlmodel import Session, select
-        from app.database import engine
-
-        amount = context.user_data.get("quick_amount")
-
-        with Session(engine) as session:
-            db_user = session.exec(
-                select(User).where(User.telegram_id == user.id)
-            ).first()
-
-            if db_user:
-                transaction = TransactionService.create_transaction(
-                    session=session,
-                    user_id=db_user.id,
-                    amount=amount,
-                    merchant=message_text,
-                    transaction_type="credit",
-                    transaction_date=__import__("datetime").datetime.utcnow(),
-                    source="manual",
-                )
-
-                await update.message.reply_text(
-                    f"✅ <b>Income Added!</b>\n\n"
-                    f"💰 Amount: ₹{amount}\n"
-                    f"📝 Source: {message_text}",
-                    parse_mode="HTML",
-                )
-
-        context.user_data.pop("awaiting_income_source", None)
-        context.user_data.pop("quick_amount", None)
 
     elif context.user_data.get("awaiting_lend_friend"):
         # Complete lend transaction
